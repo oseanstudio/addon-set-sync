@@ -30,11 +30,19 @@ def received_addons(records, inventory, offers):
     return rows
 
 
-def load(root):
+def load(root, scope=None):
+    if scope:
+        try:
+            return json.loads((root / f"sync-history-{scope}.json").read_bytes())
+        except (OSError, ValueError):
+            pass
     try:
-        return json.loads((root / "sync-history.json").read_bytes())
+        data = json.loads((root / "sync-history.json").read_bytes())
+        if not scope or data.get("scope") == scope:
+            return data
     except (OSError, ValueError):
-        return {}
+        pass
+    return {}
 
 
 def host_activity_path(root, scope):
@@ -90,7 +98,7 @@ def inventory_differences(host_addons, client_inventory):
 
 
 def report(root, scope):
-    data = load(root)
+    data = load(root, scope)
     if data.get("scope") != scope:
         return None
     runs = [{key: value for key, value in run.items() if key != "scope"}
@@ -161,4 +169,9 @@ def record(root, applied, *, background, scope=None, installed_sources=None):
     record = {"last_sync": completed, "runs": recent, "scope": scope}
     if installed_sources is not None:
         record["inventory"] = inventory(installed_sources)
+    if scope:
+        existing = load(root, scope).get("runs", [])
+        scoped = [dict(applied, completed=completed, background=background, scope=scope),
+                  *existing[:14]] if any(applied.values()) else existing
+        catalog._write_index(root / f"sync-history-{scope}.json", dict(record, runs=scoped))
     catalog._write_index(path, record)

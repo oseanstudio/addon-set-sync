@@ -24,7 +24,7 @@ when automatic updates are disabled. Scheduled updates still install
 after Blender closes.
 
 To publish another release, update the manifest and add-on version together,
-commit the changes, and push a matching version tag such as `v1.1.34`. The GitHub
+commit the changes, and push a matching version tag such as `v1.2.1`. The GitHub
 workflow packages the source and attaches the versioned ZIP to a stable
 GitHub Release. Pushes without a release tag do not update installed copies.
 
@@ -47,10 +47,17 @@ approvals, optional removals, enabled states, and preferences are
 handled in Blender. Open Blender to start a new pairing.
 
 Preferences open to **Computers**. Choose Host, Client, or both.
-An unpaired Client gets one Host picker and a Pair button. Paired computers
-and their connection status appear below. Client management actions are
-grouped under **Manage Client**. Expand **Sync activity** for changes
-detected on the current Host and related notices. The first check sets a
+Use **Add Host** to pair with each upstream computer. Existing pairings carry
+over from earlier versions. **Receiving from Hosts** lists each source and
+its connection status. Select a Host to see its last sync, add-ons, and history.
+**Sharing with Clients** shows approved Clients and incoming requests.
+Use **Copy Client Setup** to share instructions for adding another Client.
+**Needs Attention** collects approvals, incompatible packages, and restarts.
+**Copy Diagnostics** copies versions, connection states and error categories,
+without pairing keys, network addresses, file paths, or raw error messages.
+
+Expand **Sync activity** for changes detected on the selected Host.
+The first check sets a
 baseline, and dated rows show when the Client detected later changes.
 Expand a dated row to see each add-on's current status on this computer.
 Use **Install** for a pending install and **Enable** to turn on an installed
@@ -67,9 +74,13 @@ On a Client, **Connected** includes recent authenticated checks made by
 Blender or the background sync service. The status stays current when the
 background service owns the connection. After 90 seconds without a
 successful check, it shows **Disconnected**.
-Below **Last sync**, open **Add-ons from Host** to see the add-ons Sync installed or updated
-and the other add-ons offered by that Host. Recent deliveries include the
-received version and time. Earlier copies use the existing sync records.
+Below **Last sync**, open **Add-ons from Host** for installed, ignored,
+and incompatible counts, current versions, and available actions.
+When two Hosts offer the same add-on, the Host that supplied or first matched
+the installed copy keeps responsibility for it, even while offline.
+Choose **Use This Host** beside an alternate offer to switch the source.
+A different installed copy still needs approval before it is replaced.
+An add-on offered by another configured Host is kept if its source removes it.
 
 On a Host, open **Manage Client** and choose **History** beside a Client.
 Clients running 1.1.9 or later report the last successful check and recent
@@ -86,8 +97,8 @@ current sync selection. Clients need version 1.1.11 or later to report IDs,
 and Hosts need version 1.1.12 or later to show both directions.
 
 1. Turn on **Host** and keep the Addon Set Sync preferences open.
-2. On the other computer, turn on **Client**, choose the **Host computer**
-   from the dropdown and click **Pair with Host**. Only choose a Host
+2. On the other computer, turn on **Client**, choose a computer under **Add Host**
+   and click **Pair with Host**. Repeat for each Host. Only choose a Host
    you trust to supply executable code. Auto-install starts on. Turn it
    off first if you want to approve each installation.
 3. On the Host check the requesting computer's name and Tailscale address.
@@ -95,14 +106,15 @@ and Hosts need version 1.1.12 or later to show both directions.
    device-specific key over Tailscale and starts syncing. Save Preferences
    on both computers to remember the pairing.
 
-The computer list refreshes every 30 seconds. **Pair using a key instead**
+The computer list refreshes every 30 seconds. In **Sync options → Advanced
+connections**, **Pair using a key instead**
 lets you copy a key from the Host and paste it on the Client.
 **Rotate Key** on the Host invalidates all existing pairings. If the
 Client's Tailscale address changes, request pairing again.
 
 ### Paired computers
 
-The list shows your upstream Host and each approved Client separately.
+The lists show upstream Hosts and approved Clients separately.
 **Connected** means a successful pairing or authenticated contact within
 90 seconds. The status includes recent background checks. **Paused** means
 the local role is off.
@@ -122,7 +134,7 @@ Disabling an add-on on the Host leaves the Client's installed copy in place.
 The background service uses the enabled list last recorded by Blender.
 Save Blender Preferences to retain the option and enabled states.
 
-On the Host, open **Add-ons** next to a Client in **Paired computers**.
+On the Host, open **Manage Client → Add-ons** next to a Client in **Sharing with Clients**.
 Click individual add-ons to change that Client's selection. **Sync All**
 includes all current and future add-ons, which is the default. **Sync None**
 clears every checkbox for that Client. An individual
@@ -143,24 +155,27 @@ computer and approve downstream requests in the Host section. The relay
 shares its installed set on the next check. Avoid connecting a chain back
 into itself.
 
-Normally leave **Connect to Client** set to **None**. If only the Host can initiate
-connections, choose the Client there and enable **Accept
-connection from Host** on that Client. Select the Host on the Client as well.
-If unlisted, use **Enter IP manually** before requesting pairing.
+Normally use a direct connection. If only the Host can initiate connections,
+open **Advanced connections** on both machines. On the Host, choose a Client
+and click **Add Reverse Client**. On the Client, enable **Accept reverse
+connection for new Host** before pairing, or switch an existing Host from
+**Direct** to **Reverse**. If the Host is unlisted, use **Enter IP manually**
+before requesting pairing.
 For example, if MEGAWORLD hosts and XOX receives, use this option. In the
 opposite direction use the defaults. Normal transfers use TCP 48762 and the
 optional reverse connection uses TCP 48763. Neither requires public ports.
 
-Checks run every 30 seconds after the previous check finishes, including
-retries after disconnection. **Check Now** runs an early check. The Host
+Each Host is normally checked about every 30 seconds, including retries after
+disconnection. **Check Now** schedules an early check for all Hosts. Use an
+individual Host's refresh button to check it early. The Host
 shares installed user add-ons, including disabled ones. System add-ons and
 Addon Set Sync itself are excluded. Review licensing and any private files
 inside add-on directories before sharing. When an existing local copy differs
 from the Host's version, review the replacement in **Sync activity**. An
 approved copy can be older than the one installed locally.
 The Client checks supported Blender versions, declared platforms and native
-dependencies. Platform-specific builds may need a local installer. Restart
-Blender after file changes to reload code. New add-ons start disabled unless
+dependencies. Platform-specific builds may need a local installer. Enabled
+Python add-ons reload automatically. New add-ons start disabled unless
 enabled-state sync is on.
 
 Enable **Match which add-ons are turned on or off** and/or **Sync add-on settings** on both

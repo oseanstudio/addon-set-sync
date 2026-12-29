@@ -138,10 +138,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def pair(self, ip):
         folder = self.server.pair_folder
-        if not folder or not self.server.pair_lock.acquire(blocking=False):
-            return self.send_error(409)
+        with self.server.pair_lock:
+            if not folder or ip in self.server.pending_clients or len(self.server.pending_clients) >= 8:
+                return self.send_error(409)
+            self.server.pending_clients.add(ip)
         token = secrets.token_hex(32)
-        pending = folder / "pair.json"
+        pending = folder / ("pair-" + token + ".json")
         decision = folder / (token + ".reply")
         try:
             catalog._write_index(pending, dict(ip=ip, token=token))
@@ -167,7 +169,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pending.unlink(missing_ok=True)
                 decision.unlink(missing_ok=True)
             finally:
-                self.server.pair_lock.release()
+                with self.server.pair_lock:
+                    self.server.pending_clients.discard(ip)
 
     def do_POST(self):
         if self.path not in {"/unpair", "/report"}:
@@ -270,27 +273,56 @@ def serve(ip, key, pair_folder, root):
     server.pairings = Pairings(root, key)
     server.pair_folder = pair_folder
     server.pair_lock = threading.Lock()
+    server.pending_clients = set()
     server.report_lock = threading.Lock()
     server.snapshot = dict(items={}, removed=[]), {}
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
 
-def dial_client(server, ip):
+def dial_client(server, ip, stop):
     # The Host still answers read-only requests. Only the TCP initiator changes.
-    while True:
+    while not stop.is_set():
         try:
             with socket.create_connection((ip, PORT + 1), timeout=8) as conn:
                 conn.settimeout(90)
                 Handler(conn, conn.getpeername(), server)
         except OSError:
-            time.sleep(3)
+            stop.wait(3)
 
 
-def listen(ip):
-    listener = socket.create_server((address(ip), PORT + 1), backlog=4)
-    listener.settimeout(10)
-    return listener
+class ReverseConnections:
+    """Keep reverse connections from other known Hosts for their own turn."""
+    def __init__(self, ip):
+        self.listener = socket.create_server((address(ip), PORT + 1), backlog=16)
+        self.allowed = set()
+        self.pending = {}
+
+    def configure(self, allowed):
+        self.allowed = set(allowed)
+        for ip in self.pending.keys() - self.allowed:
+            self.pending.pop(ip).close()
+
+    def accept(self, expected):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            conn = self.pending.pop(expected, None)
+            if conn is None:
+                self.listener.settimeout(max(0.01, deadline - time.monotonic()))
+                conn, remote = self.listener.accept()
+                ip = remote[0]
+                if expected and ip != expected:
+                    if ip in self.allowed:
+                        if ip in self.pending:
+                            self.pending[ip].close()
+                        self.pending[ip] = conn
+                    else:
+                        conn.close()
+                    continue
+            if not select.select([conn], [], [], 0)[0]:
+                return conn
+            conn.close()
+        raise ConnectionError("Waiting for a reverse connection from this Host")
 
 
 def fetch(ip, key, route="/index", target=None, size=None, listener=None, report=None):
@@ -299,16 +331,9 @@ def fetch(ip, key, route="/index", target=None, size=None, listener=None, report
     # An incoming connection may be from a shared node absent from the local peer list.
     # Authenticate its index with the pairing key even when the address is unknown.
     if listener:
-        # A previous Host process may have exited while its socket was queued.
-        for _ in range(5):
-            sock, addr = listener.accept()
-            if not select.select([sock], [], [], 0)[0]:
-                break
-            sock.close()
-        else:
-            raise ConnectionError("Waiting for a fresh Host connection")
+        sock = listener.accept(ip)
         try:
-            remote = address(addr[0])
+            remote = address(sock.getpeername()[0])
             if ip and remote != address(ip):
                 raise ValueError("Unexpected Host address")
         except Exception:
@@ -506,6 +531,10 @@ def receive(store, sources, config, remote, warnings, listener=None):
                 continue
             if activity and new_revision:
                 changed["updated" if past else "installed"].append((key, name))
+            owner = config.get("owners", {}).get(key)
+            if owner and owner["scope"] != scope:
+                warnings.append(addon_notice(key, name, "synced from another Host"))
+                continue
             reason = compatible(item, config["blender"])
             if reason:
                 warnings.append(addon_notice(key, offered[key], reason))
@@ -517,7 +546,8 @@ def receive(store, sources, config, remote, warnings, listener=None):
                 unchanged = not current or received == current
                 if not unchanged:
                     # A local file change alone isn't an update from the Host.
-                    entry["review"] = bool(entry["review"] or (activity and new_revision)
+                    entry["review"] = bool(entry["review"] or (owner and not owner["digest"])
+                                           or (activity and new_revision)
                                            or (received and received != digest))
                     if not entry["review"] and not action["approved"]:
                         continue
@@ -535,7 +565,7 @@ def receive(store, sources, config, remote, warnings, listener=None):
         except Exception as error:
             warnings.append(addon_notice(key, item.get("name") or key[:8], str(error)))
     offers = store.root / f"offers-{scope}.json"
-    if offered != read(offers):
+    if not offers.exists() or offered != read(offers):
         catalog._write_index(offers, offered)
     for key in remote["removed"]:
         if key in remote["items"]:
@@ -545,7 +575,10 @@ def receive(store, sources, config, remote, warnings, listener=None):
             changed["removed"].append((key, past["name"]))
         if key in ignored:
             continue
-        if key in sources and key in config["managed"] and key not in remote["items"]:
+        owner = config.get("owners", {}).get(key)
+        if (key in sources and key in config["managed"]
+                and (not owner or owner["scope"] == scope)
+                and key not in config.get("alternate_offers", ())):
             source = sources[key]
             if source.kind == "extension" and source.path.parent not in writable:
                 continue
@@ -563,18 +596,27 @@ class Worker:
         self.store = catalog.Catalog(root, "tailscale")
         self.server = None
         self.listener = None
-        self.dial = None
+        self.dials = {}
 
-    def send_report(self, config, report):
+    def reverse(self, config, ip):
+        if not config.get("listen"):
+            return None
+        if self.listener is None:
+            self.listener = ReverseConnections(ip)
+        self.listener.configure(set(config.get("reverse_hosts", ())) | {config["ip"]})
+        return self.listener
+
+    def send_report(self, config, report, listener):
         if report:
             try:
-                fetch(config["ip"], config["key"], "/report", listener=self.listener, report=report)
+                fetch(config["ip"], config["key"], "/report", listener=listener, report=report)
             except (OSError, ValueError, http.client.HTTPException):
                 pass  # The next successful cycle will send the latest retained history.
 
     def cycle(self, config):
         warnings, status, actions = [], [], []
-        connected = False
+        connected, offered = False, None
+        host_warnings = []
         sources = {key: catalog.Source(**dict(data, path=Path(data["path"])))
                    for key, data in config["sources"].items()}
         ip = address(config["local_ip"]) if config.get("local_ip") else local_ip()
@@ -588,41 +630,46 @@ class Worker:
                 modules = config.get("enabled_modules")
                 allowed = (None if modules is None else
                            enabled_keys(sources, modules, config["module_repos"]))
-                self.server.snapshot = publish(self.store, sources, config["options"], warnings, allowed)
-                if config.get("dial") and not self.dial:
-                    dest = address(config["dial"])
-                    if ip == dest:
-                        raise ValueError("Select a different Client")
-                    self.dial = threading.Thread(target=dial_client, args=(self.server, dest), daemon=True)
-                    self.dial.start()
+                self.server.snapshot = publish(self.store, sources, config["options"], host_warnings, allowed)
+                destinations = {address(dest) for dest in config.get("dial_clients", [config.get("dial")]) if dest}
+                for dest in self.dials.keys() - destinations:
+                    self.dials.pop(dest).set()
+                for dest in destinations - self.dials.keys():
+                    if dest == ip:
+                        host_warnings.append("Select a different computer for the reverse connection")
+                        continue
+                    stop = threading.Event()
+                    self.dials[dest] = stop
+                    threading.Thread(target=dial_client, args=(self.server, dest, stop), daemon=True).start()
                 status.append(f"Host {ip} · {len(self.server.snapshot[1])} shared")
             except Exception as error:
-                warnings.append(f"Host: {error}")
+                host_warnings.append(f"Host: {error}")
         if config["client"]:
             try:
                 if ip == config["ip"]:
                     raise ValueError("Select another computer")
-                if config.get("listen") and not self.listener:
-                    self.listener = listen(ip)
+                listener = self.reverse(config, ip)
                 if config.get("pair"):
-                    paired = fetch(config["ip"], "", "/pair", listener=self.listener)
-                    return dict(status="Paired with " + config["ip"], paired=paired, warnings=warnings, actions=[])
+                    paired = fetch(config["ip"], "", "/pair", listener=listener)
+                    return dict(status="Paired with " + config["ip"], paired=paired, warnings=warnings,
+                                host_warnings=host_warnings, actions=[])
                 if not config["key"]:
-                    return dict(status="  /  ".join(status), warnings=warnings, actions=[])
-                remote = fetch(config["ip"], config["key"], listener=self.listener)
+                    return dict(status="  /  ".join(status), warnings=warnings, host_warnings=host_warnings, actions=[])
+                remote = fetch(config["ip"], config["key"], listener=listener)
                 connected = True
-                self.send_report(config, config.get("report"))
-                actions = receive(self.store, sources, config, remote, warnings, self.listener)
+                offered = len(remote["items"])
+                self.send_report(config, config.get("report"), listener)
+                actions = receive(self.store, sources, config, remote, warnings, listener)
                 status.append(f"Client · {len(remote['items'])} on Host")
             except Exception as error:
                 warnings.append(f"Pairing: {error}" if config.get("pair") else f"Client: {error} · retrying")
-        return dict(status="  /  ".join(status), warnings=warnings, actions=actions, connected=connected)
+        return dict(status="  /  ".join(status), warnings=warnings, actions=actions,
+                    host_warnings=host_warnings, connected=connected, offered=offered)
 
     def leave(self, config):
         try:
-            if config["listen"] and not self.listener:
-                self.listener = listen(local_ip())
-            fetch(config["ip"], config["key"], "/unpair", listener=self.listener)
+            listener = self.reverse(config, (config.get("local_ip") or local_ip())) if config["listen"] else None
+            fetch(config["ip"], config["key"], "/unpair", listener=listener)
             message = "Unpaired from Host"
         except Exception:
             message = "Unpaired locally. Remove this Client on the Host if still listed."

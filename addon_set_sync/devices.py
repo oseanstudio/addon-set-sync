@@ -12,6 +12,8 @@ from bpy.props import BoolProperty, StringProperty
 from . import common, mydrive, peer
 
 _devices = {}
+_self_ip = ""
+_self_name = ""
 _message = ""
 _process = _output = None
 _deadline = 0
@@ -68,7 +70,7 @@ def refresh():
 
 
 def scan():
-    global _process, _output, _deadline, _devices, _message
+    global _process, _output, _deadline, _devices, _message, _self_ip, _self_name
     prefs = mydrive._prefs()
     if not prefs or not (prefs.ts_client or prefs.ts_host):
         close_scan()
@@ -95,7 +97,17 @@ def scan():
         _output.seek(0)
         path = Path(bpy.utils.user_resource("CONFIG")) / "addon_set_sync_names.json"
         aliases = json.loads(path.read_bytes()) if path.is_file() else {}
-        _devices = computers(json.load(_output), aliases)
+        status = json.load(_output)
+        _devices = computers(status, aliases)
+        own = status.get("Self") or {}
+        _self_name = (own.get("DNSName") or "").split(".")[0] or own.get("HostName") or ""
+        _self_ip = ""
+        for ip in own.get("TailscaleIPs", []):
+            try:
+                _self_ip = peer.address(ip)
+            except ValueError:
+                continue
+            break
         _message = "" if _devices else "No other computers found"
     except (OSError, ValueError, AttributeError, TypeError) as exc:
         _devices, _message = {}, f"Discovery unavailable: {exc}"
@@ -134,7 +146,9 @@ class ADDON_SET_SYNC_OT_computer(bpy.types.Operator):
 
 
 def choices(layout, field):
-    current = getattr(mydrive._prefs(), field)
+    prefs = mydrive._prefs()
+    current = getattr(prefs, field)
+    existing = {entry.ip for entry in (prefs.ts_hosts if field == "ts_ip" else prefs.ts_reverse_clients)}
     layout.operator_context = 'INVOKE_DEFAULT'
     def option(label, ip, manual=False):
         op = layout.operator("addon_set_sync.computer", text=label,
@@ -143,6 +157,8 @@ def choices(layout, field):
     option("None", "")
     layout.separator()
     for ip, (name, system, state) in _devices.items():
+        if ip in existing:
+            continue
         option(f"{name}  ·  {system}  ·  {state}  ·  {ip}", ip)
     layout.separator()
     option("Enter IP manually...", current, True)
@@ -167,11 +183,11 @@ def draw_status(box):
         box.label(text=_message)
 
 
-def picker(box, prefs, field):
+def picker(box, prefs, field, label=None):
     host = field == "ts_ip"
     row = box.row(align=True)
     row.alignment = 'LEFT'
-    row.label(text="Host computer" if host else "Connect to Client (optional)")
+    row.label(text=label or ("Host computer" if host else "Connect to Client (optional)"))
     ip = getattr(prefs, field)
     label = ip or ("Choose computer..." if host else "None")
     if ip in _devices:

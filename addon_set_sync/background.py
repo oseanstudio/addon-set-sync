@@ -8,10 +8,11 @@ import tempfile
 import time
 
 if __package__:
-    from . import catalog, history, install, peer, updater
+    from . import catalog, connections, history, install, peer, updater
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import catalog
+    import connections
     import history
     import install
     import peer
@@ -41,13 +42,20 @@ def foreground(root):
     return False
 
 
-def run_cycle(worker, config, run):
+def run_host_cycle(worker, config, hosts, host, run):
     sources = catalog.discover(*config["roots"])
-    ledger = Path(config["ledger"])
-    managed = peer.read(ledger) if config["client"] else {}
-    config = dict(config, run=str(run), manual="", managed={},
-                  sources={k: dict(vars(s), path=str(s.path)) for k, s in sources.items()},
-                  previous={k: v["digest"] for k, v in managed.items()})
+    root = worker.store.root
+    scope = host["scope"] if host else ""
+    ledger = root / (scope + ".json")
+    managed = peer.read(ledger) if host else {}
+    config = dict(config, **(host or {}))
+    config.update(run=str(run), client=bool(host), manual="",
+                  reverse_hosts=[row["ip"] for row in hosts if row["listen"]],
+                  sources={k: dict(vars(s), path=str(s.path)) for k, s in sources.items()})
+    if host:
+        # The background service keeps the previous behavior of applying only
+        # files. Blender handles removals, enabled states, and settings.
+        config.update(connections.client_config(root, hosts, host))
     result = worker.cycle(config)
     applied = history.changes()
     for action in result["actions"]:
@@ -60,6 +68,10 @@ def run_cycle(worker, config, run):
         source = sources.get(key)
         record = managed.get(key, {})
         if not action.get("download"):
+            if source and action["current"] == item["digest"]:
+                owner = config["owners"].get(key)
+                if owner != dict(scope=scope, digest=item["digest"]):
+                    connections.select_source(root, key, scope, item["digest"])
             continue
         target = source.path.parent if source else config["targets"].get(item["kind"])
         if not target or catalog._filesystem_path(target) not in {
@@ -71,18 +83,40 @@ def run_cycle(worker, config, run):
             applied["updated" if source else "installed"].append(item["name"])
             managed[key] = history.received_record(item, source, record)
             catalog._write_index(ledger, managed)
+            connections.select_source(root, key, scope, item["digest"])
         except (OSError, ValueError) as error:
             result["warnings"].append(peer.addon_notice(key, item["name"], str(error)))
     connected = result.get("connected", False)
     if connected:
         installed_sources = catalog.discover(*config["roots"]) if any(applied.values()) else sources
-        history.record(worker.store.root, applied, background=True, scope=ledger.stem,
+        history.record(root, applied, background=True, scope=scope,
                        installed_sources=installed_sources)
-        if not foreground(worker.store.root):
-            worker.send_report(config, history.report(worker.store.root, ledger.stem))
-    return dict(status=result["status"], connected=connected, scope=ledger.stem,
-                installed=len(applied["installed"]),
-                updated=len(applied["updated"]), warnings=result["warnings"], checked=time.time())
+        if not foreground(root):
+            worker.send_report(config, history.report(root, scope), worker.listener if host["listen"] else None)
+    if scope:
+        connections.write_status(root, scope, result, applied)
+    return dict(status=result["status"], connected=connected, scope=scope, checked=time.time(),
+                installed=len(applied["installed"]), updated=len(applied["updated"]),
+                warnings=result.get("host_warnings", []) + result["warnings"])
+
+
+def run_cycle(worker, config, run):
+    hosts = connections.links(config) if config["client"] else []
+    status = dict(status="", connected=False, checked=time.time(), warnings=[])
+    for host in hosts or ([None] if config["host"] else []):
+        if foreground(worker.store.root) or updater.pending(worker.store.root):
+            break
+        try:
+            status = run_host_cycle(worker, config, hosts, host, run)
+        except (OSError, ValueError) as error:
+            if not host:
+                raise
+            result = dict(connected=False, warnings=[str(error)])
+            connections.write_status(worker.store.root, host["scope"], result, history.changes())
+        finally:
+            for archive in run.glob("*.zip"):
+                archive.unlink(missing_ok=True)
+    return status
 
 
 def main(root):

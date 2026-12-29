@@ -11,7 +11,7 @@
 bl_info = {
     "name": "Addon Set Sync",
     "author": "Asset Library XOX",
-    "version": (1, 1, 33),
+    "version": (1, 2, 0),
     "blender": (4, 2, 0),
     "location": "Preferences > Add-ons > Addon Set Sync",
     "description": "Export enabled add-ons/extensions to a portable installer "
@@ -25,7 +25,7 @@ import traceback
 from datetime import date
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, StringProperty
+from bpy.props import BoolProperty, CollectionProperty, EnumProperty, StringProperty
 from bpy.types import AddonPreferences, Operator
 
 from . import common, exporter, importer, tailscale_sync
@@ -294,15 +294,21 @@ class ADDON_SET_SYNC_addon_preferences(AddonPreferences):
     ts_background: BoolProperty(name="Sync while Blender is closed", default=True,
                                 update=tailscale_sync.changed)
     ts_host_key: StringProperty(name="Host key", subtype='PASSWORD')
-    ts_ip: StringProperty(name="Host Tailscale IPv4", update=tailscale_sync.changed)
-    ts_key: StringProperty(name="Pairing Key", subtype='PASSWORD', update=tailscale_sync.key_changed)
+    ts_ip: StringProperty(name="Host Tailscale IPv4")
+    ts_key: StringProperty(name="Legacy Pairing Key", subtype='PASSWORD', options={'HIDDEN'})
     ts_paired_ip: StringProperty(options={'HIDDEN'})
+    ts_hosts: CollectionProperty(type=tailscale_sync.ADDON_SET_SYNC_connection, options={'HIDDEN'})
+    ts_reverse_clients: CollectionProperty(type=tailscale_sync.ADDON_SET_SYNC_connection, options={'HIDDEN'})
+    ts_connections_migrated: BoolProperty(options={'HIDDEN'})
+    ts_view_host: StringProperty(options={'SKIP_SAVE'})
+    ts_advanced: BoolProperty(options={'SKIP_SAVE'})
+    ts_manual_key: StringProperty(name="Host pairing key", subtype='PASSWORD', options={'SKIP_SAVE'})
     ts_manual: BoolProperty(
         name="Pair using a key instead",
         description="Copy the pairing key from the Host and paste it on the Client instead of requesting approval",
         default=False)
-    ts_dial: StringProperty(name="Connect to Client IP", description="Optional Tailscale IPv4 for a Client that cannot reach this Host", update=tailscale_sync.changed)
-    ts_listen: BoolProperty(name="Accept connection from Host", description="Use when the Host connects to this Client instead", default=False, update=tailscale_sync.changed)
+    ts_dial: StringProperty(name="Connect to Client IP", description="Optional Tailscale IPv4 for a Client that cannot reach this Host")
+    ts_listen: BoolProperty(name="Accept reverse connection for new Host", description="Use when the Host connects to this Client instead", default=False)
     ts_auto: BoolProperty(name="Auto-install new add-ons and updates", default=True, update=tailscale_sync.changed)
     ts_remove: BoolProperty(
         name="Remove synced add-ons when the Host removes them",
