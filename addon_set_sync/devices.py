@@ -81,8 +81,7 @@ def scan():
         if _process is None:
             _output = tempfile.TemporaryFile()
             _process = subprocess.Popen([peer.cli_path(), "status", "--json"],
-                stdout=_output, stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                        stdout=_output, **peer.cli_options())
             _deadline = time.monotonic() + 8
             _message = "Finding computers..."
             mydrive._redraw()

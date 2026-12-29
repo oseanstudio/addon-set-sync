@@ -19,7 +19,7 @@ The first time after signing in, open Blender to start the updater if the
 background sync service has not started it already.
 
 To publish another release, update the manifest and add-on version together,
-commit the changes, and push a matching version tag such as `v1.1.28`. The GitHub
+commit the changes, and push a matching version tag such as `v1.1.29`. The GitHub
 workflow packages the source and attaches the versioned ZIP to a stable
 GitHub Release. Pushes without a release tag do not update installed copies.
 
@@ -28,6 +28,11 @@ GitHub Release. Pushes without a release tag do not update installed copies.
 Open Preferences > Add-ons > Addon Set Sync. Host and Client start off.
 Save Preferences on each computer. Enable Blender's online access and keep
 Blender open on both ends for pairing. Run one Host per computer.
+
+On macOS, if you see “The Tailscale GUI failed to start” while Tailscale
+is connected, update Addon Set Sync to 1.1.28 or later and restart Blender.
+The add-on now requests command-line mode for both IP lookup and computer
+discovery, including when you open Blender from the Dock.
 
 On MEGAWORLD and XOX, **Sync while Blender is closed** enables the
 background file sync service for Blender 5.3. The computers must be
@@ -70,7 +75,7 @@ and Hosts need version 1.1.12 or later to show both directions.
 
 1. Turn on **Host** and keep the Addon Set Sync preferences open.
 2. On the other computer, turn on **Client**, choose the **Host computer**
-   from the dropdown and click **Request Pairing**. Only choose a Host
+   from the dropdown and click **Pair with Host**. Only choose a Host
    you trust to supply executable code. Auto-install starts on. Turn it
    off first if you want to approve each installation.
 3. On the Host check the requesting computer's name and Tailscale address.

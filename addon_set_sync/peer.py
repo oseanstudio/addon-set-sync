@@ -46,10 +46,19 @@ def cli_path():
         raise ValueError("Tailscale CLI not found")
     return cli
 
+
+def cli_options():
+    options = dict(stderr=subprocess.DEVNULL,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if sys.platform == "darwin":
+        # The macOS app doubles as the CLI. Blender can launch without a shell.
+        options["env"] = dict(os.environ, TAILSCALE_BE_CLI="1")
+    return options
+
+
 def local_ip():
-    return address(subprocess.check_output([cli_path(), "ip", "-4"], timeout=6,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                   stderr=subprocess.DEVNULL, text=True).splitlines()[0].strip())
+    output = subprocess.check_output([cli_path(), "ip", "-4"], timeout=6, text=True, **cli_options())
+    return address(output.splitlines()[0].strip())
 
 
 def sign(key, *parts):
