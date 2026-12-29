@@ -1214,7 +1214,8 @@ def draw_release_check(layout, p):
         layout.label(text="Checking GitHub for updates...", icon='TIME')
     elif _release_notice is not None:
         message, icon = _release_notice
-        layout.label(text=message, icon=icon)
+        notice_layout = row if icon == 'CHECKMARK' else layout
+        notice_layout.label(text=message, icon=icon)
     elif p.auto_update_release:
         status = catalog._read_index(config_dir() / updater.STATUS)
         if status.get("state") == "ready":
