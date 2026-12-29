@@ -24,7 +24,7 @@ when automatic updates are disabled. Scheduled updates still install
 after Blender closes.
 
 To publish another release, update the manifest and add-on version together,
-commit the changes, and push a matching version tag such as `v1.2.2`. The GitHub
+commit the changes, and push a matching version tag such as `v1.2.3`. The GitHub
 workflow packages the source and attaches the versioned ZIP to a stable
 GitHub Release. Pushes without a release tag do not update installed copies.
 
@@ -58,7 +58,8 @@ The Host can cancel a preapproval before the Client connects.
 **Copy Diagnostics** copies versions, connection states and error categories,
 without pairing keys, network addresses, file paths, or raw error messages.
 
-Expand **Sync activity** for changes detected on the selected Host.
+**Sync activity** shows up to three recent changes above **Add-ons from Host**.
+Expand it for the dated history and actions for the selected Host.
 The first check sets a
 baseline, and dated rows show when the Client detected later changes.
 Expand a dated row to see each add-on's current status on this computer.
@@ -156,12 +157,12 @@ computer and approve downstream requests in the Host section. The relay
 shares its installed set on the next check. Avoid connecting a chain back
 into itself.
 
-Normally use a direct connection. If only the Host can initiate connections,
-open **Advanced connections** on both machines. On the Host, choose a Client
-and click **Add Reverse Client**. On the Client, enable **Accept reverse
-connection for new Host** before pairing, or switch an existing Host from
-**Direct** to **Reverse**. If the Host is unlisted, use **Enter IP manually**
-before requesting pairing.
+Normally the Client starts the connection. If the Client can’t start it but
+the Host can, open **Advanced connections** on both machines. On the Host,
+choose the Client and click **Connect to Client**. On the Client, turn on
+**Have the Host start the connection** for the next Host you add, or switch
+an existing Host to **Host starts the connection**. The Host still sends the
+add-ons. If the Host is unlisted, use **Enter IP manually** before pairing.
 For example, if MEGAWORLD hosts and XOX receives, use this option. In the
 opposite direction use the defaults. Normal transfers use TCP 48762 and the
 optional reverse connection uses TCP 48763. Neither requires public ports.

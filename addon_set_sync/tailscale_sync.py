@@ -1328,18 +1328,48 @@ def draw_last_sync(box, root, scope, data):
 
 
 def draw_history(box, p, root, scope, data):
+    activity = history.host_activity(root, scope)
+    host_runs = activity.get("runs", [])
+    applied_runs = data.get("runs", [])
+    details = disclosure(box, p, "ts_show_history", "Sync activity")
+    if details is None:
+        draw_recent_activity(box, applied_runs, host_runs)
+        return
+    if not host_runs and applied_runs:
+        draw_history_runs(details, applied_runs, p.ts_history_run)
+        return
     warnings = activity_warnings(scope) if scope else []
     ignored = peer.ignored_addons(root) if p.ts_client else {}
     warnings = [notice for notice in warnings
                 if not isinstance(notice, dict) or notice.get("key") not in ignored]
-    details = disclosure(box, p, "ts_show_history", "Sync activity")
-    if details is None:
-        return
-    if scope:
-        activity = history.host_activity(root, scope)
-        rows = host_change_statuses(
-            root, scope, activity, data.get("inventory", {}), ignored, warnings, enabled_addon_keys())
-        draw_history_runs(details, activity.get("runs", []), p.ts_history_run, host_statuses=rows, scope=scope)
+    rows = host_change_statuses(
+        root, scope, activity, data.get("inventory", {}), ignored, warnings, enabled_addon_keys())
+    draw_history_runs(details, host_runs, p.ts_history_run, host_statuses=rows, scope=scope)
+
+
+APPLIED_CHANGES = (("installed", "Installed"), ("updated", "Updated"), ("removed", "Removed"))
+HOST_CHANGES = (("installed", "Newly offered"), ("updated", "Changed on Host"), ("removed", "Removed on Host"))
+
+
+def draw_recent_activity(layout, applied_runs, host_runs):
+    # A completed install usually follows an offer for the same add-on.
+    # Show the newer outcome once in the compact preview.
+    timeline = [(run, APPLIED_CHANGES) for run in applied_runs]
+    timeline.extend((run, HOST_CHANGES) for run in host_runs)
+    recent = layout.column(align=True)
+    seen = set()
+    for run, change_types in sorted(timeline, key=lambda entry: entry[0]["completed"], reverse=True):
+        for group, label in change_types:
+            for name in run.get(group, ()):
+                key = name.casefold()
+                if key in seen:
+                    continue
+                recent.label(text=f"{label} · {name}", icon='DOT')
+                seen.add(key)
+                if len(seen) == 3:
+                    return
+    if not seen:
+        recent.label(text="No recent changes", icon='INFO')
 
 
 CHANGE_STATUS = {
@@ -1443,8 +1473,7 @@ def draw_history_runs(details, runs, selected, action="history_run", *, host_sta
         details.label(text="Host changes will appear after the Host shares a new revision."
                       if host_changes else "Changes will appear after the next install or update.")
         return
-    types = (("installed", "Newly offered"), ("updated", "Changed on Host"), ("removed", "Removed on Host")
-             ) if host_changes else (("installed", "Installed"), ("updated", "Updated"), ("removed", "Removed"))
+    types = HOST_CHANGES if host_changes else APPLIED_CHANGES
     for run in sorted(runs, key=lambda item: item["completed"], reverse=True):
         stamp = run["completed"]
         key = str(stamp)
@@ -1550,7 +1579,8 @@ def draw_advanced(box, p):
     if advanced is None:
         return
     if p.ts_host:
-        advanced.label(text="Reverse connections to Clients")
+        advanced.label(text="Clients this Host connects to")
+        advanced.label(text="Use this list only when a Client can’t start the connection.")
         for ip in reverse_clients(p):
             row = advanced.row(align=True)
             row.label(text=computer_name(ip))
@@ -1558,15 +1588,21 @@ def draw_advanced(box, p):
             op.action, op.token = "remove_reverse_client", ip
         devices.picker(advanced, p, "ts_dial", label="Choose Client")
         if p.ts_dial:
-            advanced.operator("addon_set_sync.peer", text="Add Reverse Client").action = "add_reverse_client"
+            advanced.operator("addon_set_sync.peer", text="Connect to Client").action = "add_reverse_client"
     if p.ts_client:
         advanced.prop(p, "ts_listen")
+        advanced.label(text="For the next Host you add. Leave off if normal pairing works.")
+        advanced.label(text="Use only if this Client can’t connect to the Host.")
+        advanced.label(text="The Host must be able to connect to this Client.")
+        if p.ts_listen:
+            advanced.label(text="On the Host, choose this Client and click Connect to Client.")
         for host in upstreams(p):
             if not host["ip"]:
                 continue
             row = advanced.row(align=True)
             row.label(text=computer_name(host["ip"]))
-            op = row.operator("addon_set_sync.peer", text="Reverse" if host["listen"] else "Direct",
+            direction = "Host starts the connection" if host["listen"] else "Client starts the connection"
+            op = row.operator("addon_set_sync.peer", text=direction,
                               depress=host["listen"])
             op.action, op.scope = "toggle_reverse_host", host["scope"]
     advanced.prop(p, "ts_manual")
@@ -1619,10 +1655,11 @@ def draw(layout, p):
     if p.ts_client:
         scope = selected["scope"] if selected else ""
         data = history.load(root, scope) if scope else {}
+        if selected:
+            draw_history(box, p, root, scope, data)
         draw_last_sync(box, root, scope, data)
         if selected:
             draw_host_addons(box, p, root / (scope + ".json"), data.get("inventory", {}), selected)
-            draw_history(box, p, root, scope, data)
     if p.ts_host or p.ts_client or can_update:
         settings_panel = disclosure(box, p, "ts_show_settings", "Sync options")
         if settings_panel is not None:

@@ -11,7 +11,7 @@
 bl_info = {
     "name": "Addon Set Sync",
     "author": "Asset Library XOX",
-    "version": (1, 2, 1),
+    "version": (1, 2, 2),
     "blender": (4, 2, 0),
     "location": "Preferences > Add-ons > Addon Set Sync",
     "description": "Export enabled add-ons/extensions to a portable installer "
@@ -308,7 +308,10 @@ class ADDON_SET_SYNC_addon_preferences(AddonPreferences):
         description="Copy the pairing key from the Host and paste it on the Client instead of requesting approval",
         default=False)
     ts_dial: StringProperty(name="Connect to Client IP", description="Optional Tailscale IPv4 for a Client that cannot reach this Host")
-    ts_listen: BoolProperty(name="Accept reverse connection for new Host", description="Use when the Host connects to this Client instead", default=False)
+    ts_listen: BoolProperty(
+        name="Have the Host start the connection",
+        description="Applies to the next Host you add. Use when this Client can’t start the connection but the Host can. Add-ons still sync from Host to Client",
+        default=False)
     ts_auto: BoolProperty(name="Auto-install new add-ons and updates", default=True, update=tailscale_sync.changed)
     ts_remove: BoolProperty(
         name="Remove synced add-ons when the Host removes them",
