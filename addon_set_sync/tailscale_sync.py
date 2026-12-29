@@ -998,8 +998,7 @@ def draw_approval(row, notice, label):
     op.action, op.token = "approve_change", notice["approval"]
 
 
-def draw_host_addons(layout, p):
-    path = ledger(p)
+def draw_host_addons(layout, p, path, inventory):
     managed = peer.read(path)
     ignored = peer.ignored_addons(path.parent)
     host = devices._devices.get(p.ts_ip.strip(), ("Host",))[0] or "Host"
@@ -1011,7 +1010,6 @@ def draw_host_addons(layout, p):
         return
 
     offers = peer.read(path.parent / f"offers-{path.stem}.json")
-    inventory = history.load(path.parent).get("inventory", {})
     received = history.received_addons(managed, inventory, offers)
     other = {key: (name, {}) for key, name in {**ignored, **offers}.items()
              if key not in received}
@@ -1049,10 +1047,7 @@ def draw_host_addons(layout, p):
         panel.label(text="No matching add-ons.")
 
 
-def draw_history(box, p):
-    root = config_dir()
-    data = history.load(root)
-    scope = ledger(p).stem if p.ts_client and p.ts_key else ""
+def draw_last_sync(box, root, scope, data):
     last = data.get("last_sync") if scope and data.get("scope") == scope else None
     if scope and not last:
         old = peer.read(root / "background-status.json")
@@ -1060,8 +1055,11 @@ def draw_history(box, p):
             last = old.get("checked")
     if last:
         box.label(text=f"Last sync  {format_time(last)}", icon='TIME')
-    elif p.ts_client:
+    else:
         box.label(text="No completed sync yet", icon='TIME')
+
+
+def draw_history(box, p, root, scope, data):
     warnings = activity_warnings(p)
     ignored = peer.ignored_addons(root) if p.ts_client else {}
     warnings = [notice for notice in warnings
@@ -1207,25 +1205,30 @@ def draw_devices(box, p):
             devices.draw_status(box)
 
 
-def draw_settings(box, p):
-    if updater.supported_install(Path(common.self_dir())):
-        box.prop(p, "auto_update_release")
-        row = box.row()
-        row.enabled = _release_check is None
-        row.operator(ADDON_SET_SYNC_OT_check_updates.bl_idname, icon='FILE_REFRESH')
+def draw_release_check(layout, p):
+    row = layout.row(align=True)
+    row.alignment = 'LEFT'
+    row.enabled = _release_check is None
+    row.operator(ADDON_SET_SYNC_OT_check_updates.bl_idname, icon='FILE_REFRESH')
+    if _release_check is not None:
+        layout.label(text="Checking GitHub for updates...", icon='TIME')
+    elif _release_notice is not None:
+        message, icon = _release_notice
+        layout.label(text=message, icon=icon)
+    elif p.auto_update_release:
         status = catalog._read_index(config_dir() / updater.STATUS)
-        if _release_check is not None:
-            box.label(text="Checking GitHub for updates...", icon='TIME')
-        elif _release_notice is not None:
-            message, icon = _release_notice
-            box.label(text=message, icon=icon)
-        elif p.auto_update_release and status.get("state") == "ready":
+        if status.get("state") == "ready":
             try:
                 ready_version = updater.version(status["version"])
             except (KeyError, TypeError, ValueError):
                 ready_version = ()
             if ready_version > VERSION:
-                box.label(text=f"Update {status['version']} ready. Close Blender to install.", icon='INFO')
+                layout.label(text=f"Update {status['version']} ready. Close Blender to install.", icon='INFO')
+
+
+def draw_settings(box, p, can_update):
+    if can_update:
+        box.prop(p, "auto_update_release")
     if (config_dir() / "background.json").is_file():
         box.prop(p, "ts_background", text="Sync while Blender is closed")
     if p.ts_host:
@@ -1274,6 +1277,9 @@ def draw_settings(box, p):
 
 
 def draw(layout, p):
+    can_update = updater.supported_install(Path(common.self_dir()))
+    if can_update:
+        draw_release_check(layout, p)
     box = layout.box()
     row = box.row(align=True)
     row.label(text="Computer Sync", icon='FILE_REFRESH')
@@ -1301,11 +1307,17 @@ def draw(layout, p):
     if _last:
         box.label(text=_last, icon='INFO')
     draw_pairings(box, p)
-    if p.ts_client and p.ts_key:
-        draw_host_addons(box, p)
-    if p.ts_client or _warnings or (config_dir() / "sync-history.json").exists():
-        draw_history(box, p)
-    if p.ts_host or p.ts_client or updater.supported_install(Path(common.self_dir())):
+    root = config_dir()
+    if p.ts_client or _warnings or (root / "sync-history.json").exists():
+        path = ledger(p) if p.ts_client and p.ts_key else None
+        scope = path.stem if path else ""
+        data = history.load(root)
+        if p.ts_client:
+            draw_last_sync(box, root, scope, data)
+            if path:
+                draw_host_addons(box, p, path, data.get("inventory", {}))
+        draw_history(box, p, root, scope, data)
+    if p.ts_host or p.ts_client or can_update:
         settings_panel = disclosure(box, p, "ts_show_settings", "Sync options")
         if settings_panel is not None:
-            draw_settings(settings_panel, p)
+            draw_settings(settings_panel, p, can_update)
