@@ -48,6 +48,9 @@ def run_host_cycle(worker, config, hosts, host, run):
     scope = host["scope"] if host else ""
     ledger = root / (scope + ".json")
     managed = peer.read(ledger) if host else {}
+    enable_path = root / connections.PENDING_ENABLE
+    previous_pending = connections.read(enable_path) if host else {}
+    pending = dict(previous_pending)
     config = dict(config, **(host or {}))
     config.update(run=str(run), client=bool(host), manual="",
                   reverse_hosts=[row["ip"] for row in hosts if row["listen"]],
@@ -84,9 +87,18 @@ def run_host_cycle(worker, config, hosts, host, run):
             managed[key] = history.received_record(item, source, record)
             catalog._write_index(ledger, managed)
             connections.select_source(root, key, scope, item["digest"])
+            if not source or pending.get(key, {}).get("scope") == scope:
+                match_state = config.get("match_state", False)
+                if connections.desired_enabled(item, match_state, config.get("enable_new", True), new_install=True):
+                    pending[key] = dict(scope=scope, digest=item["digest"],
+                                        enabled=item.get("enabled") if match_state else None)
+                else:
+                    pending.pop(key, None)
         except (OSError, ValueError) as error:
             result["warnings"].append(peer.addon_notice(key, item["name"], str(error)))
     connected = result.get("connected", False)
+    if pending != previous_pending:
+        catalog._write_index(enable_path, pending)
     if connected:
         installed_sources = catalog.discover(*config["roots"]) if any(applied.values()) else sources
         history.record(root, applied, background=True, scope=scope,

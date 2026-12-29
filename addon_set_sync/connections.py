@@ -10,6 +10,15 @@ else:
     import catalog
 
 
+PENDING_ENABLE = "pending-enable.json"
+
+
+def desired_enabled(item, match_host, enable_new, *, new_install):
+    if match_host and "enabled" in item:
+        return item["enabled"]
+    return True if new_install and enable_new else None
+
+
 def link(ip, key, reverse=False):
     ip, key = ip.strip(), key.strip()
     if ip:

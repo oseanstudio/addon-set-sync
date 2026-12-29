@@ -24,7 +24,7 @@ when automatic updates are disabled. Scheduled updates still install
 after Blender closes.
 
 To publish another release, update the manifest and add-on version together,
-commit the changes, and push a matching version tag such as `v1.2.4`. The GitHub
+commit the changes, and push a matching version tag such as `v1.2.5`. The GitHub
 workflow packages the source and attaches the versioned ZIP to a stable
 GitHub Release. Pushes without a release tag do not update installed copies.
 
@@ -66,8 +66,9 @@ Expand a dated row to see each add-on's current status on this computer.
 Use **Install** for a pending install and **Enable** to turn on an installed
 add-on. Updates that need approval can also be approved from the same row.
 While Blender is open, a popup lists the add-ons that just installed or
-updated from a Host. Turn off **Show a popup when add-ons arrive** in
-**Sync options** to keep receiving add-ons without popups.
+updated from a Host. Each row has an **Enable** or **Disable** button.
+Turn off **Show a popup when add-ons arrive** in **Sync options** to keep
+receiving add-ons without popups.
 An enabled Python add-on is reloaded after a successful update while Blender
 is open. Disabled add-ons stay disabled unless you sync enabled states.
 Add-ons with compiled components can require a Blender restart.
@@ -180,8 +181,12 @@ from the Host's version, review the replacement in **Sync activity**. An
 approved copy can be older than the one installed locally.
 The Client checks supported Blender versions, declared platforms and native
 dependencies. Platform-specific builds may need a local installer. Enabled
-Python add-ons reload automatically. New add-ons start disabled unless
-enabled-state sync is on.
+Python add-ons reload automatically. Newly installed add-ons turn on by
+default. Add-ons installed by the background service turn on when Blender
+next opens. You can turn off **Enable newly installed add-ons** under
+**Sync options**. Updates keep your existing enabled state. If you enable
+**Match which add-ons are turned on or off**, the Host’s shared state takes
+precedence.
 
 Enable **Match which add-ons are turned on or off** and/or **Sync add-on settings** on both
 ends if desired. Preference sync includes scalar numbers, booleans and

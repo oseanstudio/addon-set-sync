@@ -39,6 +39,13 @@ class MultiHostTest(unittest.TestCase):
             self.assertEqual(connections.ownership(root, [host])["a"]["scope"], scope)
             self.assertEqual(history.load(root, scope)["last_sync"], 123)
 
+    def test_new_add_on_enabled_state(self):
+        self.assertTrue(connections.desired_enabled({}, False, True, new_install=True))
+        self.assertIsNone(connections.desired_enabled({}, False, True, new_install=False))
+        self.assertIsNone(connections.desired_enabled({}, False, False, new_install=True))
+        self.assertFalse(connections.desired_enabled({"enabled": False}, True, True, new_install=True))
+        self.assertTrue(connections.desired_enabled({"enabled": True}, True, False, new_install=False))
+
     def test_two_clients_can_wait_for_host_approval_together(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -185,6 +192,13 @@ class MultiHostTest(unittest.TestCase):
             sources = catalog.discover([addons], [])
             a, b = [host["scope"] for host in hosts]
             overlap = catalog._id("legacy:shared_addon")
+            pending = connections.read(profile / connections.PENDING_ENABLE)
+            self.assertEqual(len(pending), 3)
+            self.assertEqual(pending[overlap]["scope"], a)
+            b_only = catalog._id("legacy:only_1")
+            self.assertEqual(pending[b_only]["scope"], b)
+            del pending[b_only]  # Blender has already handled this package.
+            catalog._write_index(profile / connections.PENDING_ENABLE, pending)
             self.assertEqual(sources[overlap].version, "1.0.0")
             self.assertEqual(len(sources), 3)
             self.assertEqual(connections.ownership(profile, hosts)[overlap]["scope"], a)
@@ -211,6 +225,7 @@ class MultiHostTest(unittest.TestCase):
             self.assertTrue(connections.status(profile, b)["connected"])
             self.assertEqual(catalog.discover([addons], [])[overlap].version, "1.0.0")
             self.assertEqual(history.load(profile, b)["runs"][0]["updated"], ["only_1"])
+            self.assertNotIn(b_only, connections.read(profile / connections.PENDING_ENABLE))
             self.assertEqual(servers[1].pairings.report("127.0.0.1")["runs"][0]["updated"], ["only_1"])
 
             # Choosing another source never makes a differing local copy auto-replace.

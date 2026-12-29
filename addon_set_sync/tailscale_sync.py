@@ -29,6 +29,7 @@ _incoming = {}
 _due = {}
 _departures = []
 _restart_notices = {}
+_activation_notices = {}
 _clients = {}
 _share_client = ""
 _report_client = ""
@@ -84,6 +85,14 @@ def enabled_addon_keys():
             kind, ident = "legacy", module
         keys.add(catalog._id(f"{kind}:{ident}"))
     return keys
+
+
+def set_addon_enabled(module, enabled):
+    if (module in common.enabled_modules()) == enabled:
+        return
+    operator = bpy.ops.preferences.addon_enable if enabled else bpy.ops.preferences.addon_disable
+    if 'FINISHED' not in operator(module=module) or (module in common.enabled_modules()) != enabled:
+        raise ValueError(f"Blender could not {'enable' if enabled else 'disable'} this add-on")
 
 
 def settings(module, incoming=None):
@@ -168,6 +177,7 @@ def write_background(p, options=None, *, setup=False):
                 local_ip=local_address,
                 dial_clients=reverse_clients(p), upstreams=upstreams(p),
                 auto=p.ts_auto, blender=list(bpy.app.version),
+                enable_new=p.ts_auto_enable, match_state=p.ts_state,
                 roots=[list(group) for group in roots], targets=targets,
                 writable=writable,
                 options=(options if options is not None else old.get("options", {}))
@@ -407,12 +417,8 @@ def request(p, hosts, host=None, *, kind="sync", approval=""):
     _job, _busy = (kind, host), True
 
 
-def show_received_popup(host, applied):
-    if bpy.app.background:
-        return
-    items = [(label, name) for group, label in (("installed", "Installed"), ("updated", "Updated"))
-             for name in applied[group]]
-    if not items:
+def show_received_popup(host, items):
+    if bpy.app.background or not items:
         return
     context = bpy.context
     manager = context.window_manager
@@ -424,8 +430,14 @@ def show_received_popup(host, applied):
 
     def draw(menu, _context):
         column = menu.layout.column(align=True)
-        for label, name in items[:8]:
-            column.label(text=f"{label} · {name}")
+        enabled = enabled_addon_keys()
+        for key, label, name in items[:8]:
+            row = column.row(align=True)
+            row.label(text=f"{label} · {name}")
+            active = key in enabled
+            op = row.operator("addon_set_sync.peer", text="Disable" if active else "Enable")
+            op.action = "disable_received" if active else "enable_received"
+            op.token, op.scope = key, host["scope"]
         if len(items) > 8:
             column.label(text=f"{len(items) - 8} more · See Add-ons from Host")
 
@@ -434,6 +446,44 @@ def show_received_popup(host, applied):
             manager.popup_menu(draw, title=f"Add-ons received from {computer_name(host['ip'])}", icon='CHECKMARK')
     except (RuntimeError, ValueError, ReferenceError) as error:
         print(f"Addon Set Sync notification: {error}")
+
+
+def activate_background_receipts(p):
+    if not p.ts_client:
+        return
+    root = config_dir()
+    path = root / connections.PENDING_ENABLE
+    pending = connections.read(path)
+    if not pending:
+        return
+    sources = mydrive.installed_sources(bpy.context)
+    ignored = peer.ignored_addons(root)
+    hosts = upstreams(p)
+    owners = connections.ownership(root, hosts)
+    store = catalog.Catalog(root, "enable")
+    for key, entry in list(pending.items()):
+        # Consume each request before loading code so a failed registration
+        # cannot prevent Blender opening repeatedly.
+        pending.pop(key)
+        if pending:
+            catalog._write_index(path, pending)
+        else:
+            path.unlink(missing_ok=True)
+        source = sources.get(key)
+        scope, digest = entry["scope"], entry["digest"]
+        if not source or key in ignored or owners.get(key) != dict(scope=scope, digest=digest):
+            continue
+        host_state = {} if entry.get("enabled") is None else {"enabled": entry["enabled"]}
+        if not connections.desired_enabled(host_state, p.ts_state, p.ts_auto_enable, new_install=True):
+            continue
+        try:
+            current, _members = peer.finish(store._fingerprint(source))
+            if current != digest:
+                continue  # The user may have changed the package since the delivery.
+            set_addon_enabled(module_for(source), True)
+        except (OSError, RuntimeError, ValueError) as error:
+            _activation_notices[key] = (scope, peer.addon_notice(key, source.name, str(error)))
+    mydrive._redraw()
 
 
 def apply(p, result, job):
@@ -479,6 +529,7 @@ def apply(p, result, job):
     ignored = peer.ignored_addons(root)
     owners = connections.ownership(root, hosts)
     reloaded = 0
+    received = []
     for action in result["actions"]:
         key = action["key"]
         if key in ignored or owners.get(key, {}).get("scope", scope) != scope:
@@ -500,11 +551,13 @@ def apply(p, result, job):
                 catalog._write_index(path, managed)
                 connections.release_source(root, key, scope)
                 _restart_notices.pop(key, None)
+                _activation_notices.pop(key, None)
                 if module in common.enabled_modules():
                     bpy.ops.preferences.addon_disable(module=module)
                 continue
             module = module_for(source) if source else (
                 "bl_ext.user_default." + item["id"] if item["kind"] == "extension" else item["id"])
+            newly_installed = False
             if action["current"] != item["digest"]:
                 if not action.get("download"):
                     continue
@@ -519,7 +572,9 @@ def apply(p, result, job):
                         _restart_notices.pop(key, None)
                 else:
                     install.swap(action, source, target, _run, bpy.app.version)
+                    newly_installed = True
                 applied["updated" if source else "installed"].append(item["name"])
+                received.append((key, "Installed" if newly_installed else "Updated", item["name"]))
                 managed[key] = history.received_record(item, source, record)
                 catalog._write_index(path, managed)
                 bpy.utils.refresh_script_paths()
@@ -527,10 +582,9 @@ def apply(p, result, job):
                 continue
             if owners.get(key) != dict(scope=scope, digest=item["digest"]):
                 connections.select_source(root, key, scope, item["digest"])
-            if p.ts_state and "enabled" in item and (module in common.enabled_modules()) != item["enabled"]:
-                op = bpy.ops.preferences.addon_enable if item["enabled"] else bpy.ops.preferences.addon_disable
-                if 'FINISHED' not in op(module=module):
-                    raise ValueError("Could not change enabled state, restart Blender")
+            enabled = connections.desired_enabled(item, p.ts_state, p.ts_auto_enable, new_install=newly_installed)
+            if enabled is not None:
+                set_addon_enabled(module, enabled)
             if p.ts_settings and item.get("prefs"):
                 settings(module, item["prefs"])
         except Exception as error:
@@ -547,7 +601,7 @@ def apply(p, result, job):
         if reloaded:
             _last += f" · {reloaded} reloaded"
         if p.ts_receive_popups:
-            show_received_popup(host, applied)
+            show_received_popup(host, received)
 
 
 def poll_pair():
@@ -588,6 +642,7 @@ def tick():
     if not p or not (p.ts_host or p.ts_client or _departures):
         return None
     try:
+        activate_background_receipts(p)
         if not getattr(bpy.app, "online_access", common.online_ok(bpy.context)):
             if _process:
                 stop()
@@ -734,11 +789,9 @@ class ADDON_SET_SYNC_OT_peer(Operator):
             _due[scope] = 0
             _last = "Source changed. A different installed copy will need your approval."
             start()
-        elif self.action == "enable_received":
-            if _busy or not prefs.ts_client or not host or not catalog.TOKEN.fullmatch(self.token):
+        elif self.action in {"enable_received", "disable_received"}:
+            if not prefs.ts_client or not host or not catalog.TOKEN.fullmatch(self.token):
                 return {'CANCELLED'}
-            if self.token in enabled_addon_keys():
-                return {'FINISHED'}
             try:
                 if not claim_background():
                     self.report({'WARNING'}, "Waiting for background sync to finish")
@@ -746,8 +799,8 @@ class ADDON_SET_SYNC_OT_peer(Operator):
                 source = mydrive.installed_sources(context).get(self.token)
                 if not source:
                     raise ValueError("This add-on is no longer installed")
-                if 'FINISHED' not in bpy.ops.preferences.addon_enable(module=module_for(source)):
-                    raise ValueError("Blender could not enable this add-on")
+                set_addon_enabled(module_for(source), self.action == "enable_received")
+                _activation_notices.pop(self.token, None)
             except (OSError, RuntimeError, ValueError) as error:
                 self.report({'ERROR'}, str(error))
                 return {'CANCELLED'}
@@ -1225,6 +1278,7 @@ def activity_warnings(scope):
     notices = [notice for notice in state.get("warnings", []) if not isinstance(notice, dict)
                or (notice.get("reason") != "repository managed" and notice.get("key") not in ignored)]
     notices.extend(notice for owner, notice in _restart_notices.values() if owner == scope)
+    notices.extend(notice for owner, notice in _activation_notices.values() if owner == scope)
     return notices
 
 
@@ -1574,6 +1628,7 @@ def draw_settings(box, p, can_update):
         box.prop(p, "ts_enabled_only", text="Share only enabled add-ons")
     if p.ts_client:
         box.prop(p, "ts_auto", text="Install updates automatically")
+        box.prop(p, "ts_auto_enable")
         box.prop(p, "ts_receive_popups")
     if p.ts_host or p.ts_client:
         options = box.column(align=True)
