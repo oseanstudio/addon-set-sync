@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "addon_set_sync"
-version = "1.1.29"
+version = "1.1.30"
 name = "Addon Set Sync"
 tagline = "Carry your enabled add-ons to another computer"
 maintainer = "Asset Library XOX"

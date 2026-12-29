@@ -72,7 +72,7 @@ def run_cycle(worker, config, run):
             managed[key] = history.received_record(item, source, record)
             catalog._write_index(ledger, managed)
         except (OSError, ValueError) as error:
-            result["warnings"].append(f"{item['name']}: {error}")
+            result["warnings"].append(peer.addon_notice(key, item["name"], str(error)))
     connected = result.get("connected", False)
     if connected:
         installed_sources = catalog.discover(*config["roots"]) if any(applied.values()) else sources

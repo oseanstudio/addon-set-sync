@@ -24,7 +24,7 @@ when automatic updates are disabled. Scheduled updates still install
 after Blender closes.
 
 To publish another release, update the manifest and add-on version together,
-commit the changes, and push a matching version tag such as `v1.1.30`. The GitHub
+commit the changes, and push a matching version tag such as `v1.1.31`. The GitHub
 workflow packages the source and attaches the versioned ZIP to a stable
 GitHub Release. Pushes without a release tag do not update installed copies.
 
@@ -52,6 +52,9 @@ and their connection status appear below. Client management actions are
 grouped under **Manage Client**. Expand **Sync activity** for changes
 detected on the current Host and related notices. The first check sets a
 baseline, and dated rows show when the Client detected later changes.
+Expand a dated row to see each add-on's current status on this computer.
+Use **Install** for a pending install and **Enable** to turn on an installed
+add-on. Updates that need approval can also be approved from the same row.
 Updating an add-on locally does not create a Host change.
 **Sync options** contains the connection and sync
 settings. Use **Import / Export** for portable add-on sets.

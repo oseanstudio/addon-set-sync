@@ -51,7 +51,9 @@ def host_activity(root, scope):
 def record_host_activity(root, scope, before, packages, changed):
     runs = before.get("runs", [])
     if any(changed.values()):
-        runs = [dict(changed, completed=time.time()), *runs[:14]]
+        names = {group: [name for _, name in entries] for group, entries in changed.items()}
+        keys = {group: [key for key, _ in entries] for group, entries in changed.items()}
+        runs = [dict(names, keys=keys, completed=time.time()), *runs[:14]]
     data = {"packages": packages, "runs": runs}
     if data != before:
         catalog._write_index(host_activity_path(root, scope), data)

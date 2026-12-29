@@ -502,7 +502,7 @@ def receive(store, sources, config, remote, warnings, listener=None):
             if key in ignored:
                 continue
             if activity and new_revision:
-                changed["updated" if past else "installed"].append(name)
+                changed["updated" if past else "installed"].append((key, name))
             reason = compatible(item, config["blender"])
             if reason:
                 warnings.append(addon_notice(key, offered[key], reason))
@@ -530,7 +530,7 @@ def receive(store, sources, config, remote, warnings, listener=None):
                 entry["review"] = False
             actions.append(action)
         except Exception as error:
-            warnings.append(f"{item.get('name')}: {error}")
+            warnings.append(addon_notice(key, item.get("name") or key[:8], str(error)))
     offers = store.root / f"offers-{scope}.json"
     if offered != read(offers):
         catalog._write_index(offers, offered)
@@ -539,7 +539,7 @@ def receive(store, sources, config, remote, warnings, listener=None):
             continue
         past = packages.pop(key, None)
         if past and past.get("relevant") and key not in ignored:
-            changed["removed"].append(past["name"])
+            changed["removed"].append((key, past["name"]))
         if key in ignored:
             continue
         if key in sources and key in config["managed"] and key not in remote["items"]:

@@ -68,6 +68,17 @@ def enabled_filter(prefs):
     return dict(enabled_modules=None)
 
 
+def enabled_addon_keys():
+    keys = set()
+    for module in common.enabled_modules():
+        if module.startswith("bl_ext."):
+            kind, ident = "extension", module.rsplit(".", 1)[-1]
+        else:
+            kind, ident = "legacy", module
+        keys.add(catalog._id(f"{kind}:{ident}"))
+    return keys
+
+
 def settings(module, incoming=None):
     addon = bpy.context.preferences.addons.get(module)
     prefs = addon.preferences if addon else None
@@ -433,7 +444,8 @@ def apply(p, result):
             if p.ts_settings and item.get("prefs"):
                 settings(module, item["prefs"])
         except Exception as error:
-            _warnings.append(f"{item['name'] if item else key[:8]}: {error}")
+            name = item["name"] if item else source.name if source else key[:8]
+            _warnings.append(peer.addon_notice(key, name, str(error)))
     if result.get("connected"):
         installed_sources = mydrive.installed_sources(bpy.context) if any(applied.values()) else sources
         history.record(config_dir(), applied, background=False, scope=path.stem,
@@ -578,6 +590,24 @@ class ADDON_SET_SYNC_OT_peer(Operator):
                 return {'CANCELLED'}
             _manual, _next = self.token, 0
             start()
+        elif self.action == "enable_received":
+            if _busy or not prefs.ts_client or not prefs.ts_key or not catalog.TOKEN.fullmatch(self.token):
+                return {'CANCELLED'}
+            if self.token in enabled_addon_keys():
+                return {'FINISHED'}
+            try:
+                if not claim_background():
+                    self.report({'WARNING'}, "Waiting for background sync to finish")
+                    return {'CANCELLED'}
+                source = mydrive.installed_sources(context).get(self.token)
+                if not source:
+                    raise ValueError("This add-on is no longer installed")
+                if 'FINISHED' not in bpy.ops.preferences.addon_enable(module=module_for(source)):
+                    raise ValueError("Blender could not enable this add-on")
+            except (OSError, RuntimeError, ValueError) as error:
+                self.report({'ERROR'}, str(error))
+                return {'CANCELLED'}
+            mydrive._redraw()
         elif self.action in {"approve", "decline"}:
             if not prefs.ts_host or not _run or not catalog.TOKEN.fullmatch(self.token):
                 return {'CANCELLED'}
@@ -938,13 +968,17 @@ def draw_notice_row(layout, notice, *, error=False):
     row.label(text=f"{name}: {reason}" if error and reason else name,
               icon='ERROR' if error else 'DOT')
     if notice.get("approval"):
-        actions = row.row(align=True)
-        actions.enabled = not _busy
-        op = actions.operator("addon_set_sync.peer", text=notice["verb"])
-        op.action, op.token = "approve_change", notice["approval"]
+        draw_approval(row, notice, notice["verb"])
     if notice.get("key"):
         op = row.operator("addon_set_sync.peer", text="Ignore")
         op.action, op.token = "toggle_ignore", notice["key"]
+
+
+def draw_approval(row, notice, label):
+    actions = row.row(align=True)
+    actions.enabled = not _busy
+    op = actions.operator("addon_set_sync.peer", text=label)
+    op.action, op.token = "approve_change", notice["approval"]
 
 
 def draw_host_addons(layout, p):
@@ -1021,11 +1055,98 @@ def draw_history(box, p):
         return
     draw_notices(details, warnings)
     if scope:
-        runs = history.host_activity(root, scope).get("runs", [])
-        draw_history_runs(details, runs, p.ts_history_run, host_changes=True)
+        activity = history.host_activity(root, scope)
+        rows = host_change_statuses(
+            root, scope, activity, data.get("inventory", {}), ignored, warnings, enabled_addon_keys())
+        draw_history_runs(details, activity.get("runs", []), p.ts_history_run, host_statuses=rows)
 
 
-def draw_history_runs(details, runs, selected, action="history_run", *, host_changes=False):
+CHANGE_STATUS = {
+    "manual install": "Ready to install",
+    "local edits, review first": "Local changes need approval",
+    "manual removal": "Removal needs approval",
+    "locally changed, kept": "Local copy kept",
+    "install in Blender": "Waiting for Blender",
+}
+
+
+def host_change_statuses(root, scope, activity, inventory, ignored, warnings, enabled):
+    offers = peer.read(root / f"offers-{scope}.json")
+    managed = peer.read(root / f"{scope}.json")
+    packages = activity.get("packages", {})
+    installed = dict(zip(inventory.get("keys", []), inventory.get("entries", [])))
+    inventory_complete = len(installed) == inventory.get("total")
+    notices = {notice["key"]: notice for notice in warnings
+               if isinstance(notice, dict) and notice.get("key")}
+    names = {}
+    # Old history entries contain only display names. Resolve them only when
+    # the name identifies one add-on across the available records.
+    for source in (offers, ignored, {key: entry[0] for key, entry in installed.items()},
+                   {key: entry.get("name") for key, entry in packages.items()},
+                   {key: entry.get("name") for key, entry in managed.items()}):
+        for key, name in source.items():
+            if name:
+                names.setdefault(name.casefold(), set()).add(key)
+
+    rows = {}
+    recorded = {key for run in activity.get("runs", []) for keys in run.get("keys", {}).values() for key in keys}
+    known = offers.keys() | ignored.keys() | installed.keys() | packages.keys() | managed.keys() | notices.keys()
+    for key in known | recorded:
+        notice = notices.get(key)
+        if key in ignored:
+            text = "Ignored"
+            if key in installed:
+                text = "Enabled, sync ignored" if key in enabled else "Installed, sync ignored"
+            icon, notice = 'PAUSE', None
+        elif notice:
+            reason = notice["reason"]
+            if notice.get("verb") == "Approve update" and reason == "manual install":
+                text = "Ready to update"
+            else:
+                text = CHANGE_STATUS.get(reason, reason)
+            icon = 'INFO' if notice.get("approval") else 'ERROR'
+        elif key in installed:
+            version = installed[key][1]
+            if key in enabled:
+                text = "Enabled"
+            else:
+                text = "Installed" if key in managed else "Already installed"
+            if version:
+                text += f" {version}"
+            icon = 'CHECKMARK'
+        elif not inventory_complete:
+            text, icon = "Install status unavailable", 'QUESTION'
+        elif key not in offers:
+            text, icon = "No longer offered", 'INFO'
+        else:
+            text, icon = "Not installed", 'INFO'
+        rows[key] = (text, icon, notice, key in installed and key not in enabled)
+    return rows, names
+
+
+def draw_host_change(column, run, group, index, name, statuses):
+    rows, names = statuses
+    keys = run.get("keys", {}).get(group, [])
+    matches = names.get(name.casefold(), ())
+    key = keys[index] if index < len(keys) else next(iter(matches)) if len(matches) == 1 else None
+    text, icon, notice, can_enable = rows.get(key, ("Install status unavailable", 'INFO', None, False))
+    row = column.row(align=True)
+    row.label(text=name, icon='DOT')
+    status = row.row(align=True)
+    status.alignment = 'RIGHT'
+    status.label(text=text, icon=icon)
+    if notice and notice.get("approval"):
+        verb = notice["verb"]
+        draw_approval(status, notice, "Install" if verb == "Approve install" else verb)
+    if can_enable:
+        actions = status.row(align=True)
+        actions.enabled = not _busy and _status != "Waiting for background sync to finish"
+        op = actions.operator("addon_set_sync.peer", text="Enable")
+        op.action, op.token = "enable_received", key
+
+
+def draw_history_runs(details, runs, selected, action="history_run", *, host_statuses=None):
+    host_changes = host_statuses is not None
     if not runs:
         details.label(text="Host changes will appear after the Host shares a new revision."
                       if host_changes else "Changes will appear after the next install or update.")
@@ -1036,8 +1157,8 @@ def draw_history_runs(details, runs, selected, action="history_run", *, host_cha
         stamp = run["completed"]
         key = str(stamp)
         expanded = selected == key
-        groups = [(label, run[group]) for group, label in types if run.get(group)]
-        summary = "  ·  ".join(f"{len(names)} {label.lower()}" for label, names in groups)
+        groups = [(group, label, run[group]) for group, label in types if run.get(group)]
+        summary = "  ·  ".join(f"{len(names)} {label.lower()}" for _, label, names in groups)
         text = f"{format_time(stamp)}  ·  {summary}" if summary else format_time(stamp)
         op = details.operator("addon_set_sync.peer", text=text, emboss=False,
                               icon='TRIA_DOWN' if expanded else 'TRIA_RIGHT')
@@ -1045,10 +1166,13 @@ def draw_history_runs(details, runs, selected, action="history_run", *, host_cha
         if not expanded:
             continue
         column = details.box().column(align=True)
-        for label, names in groups:
+        for group, label, names in groups:
             column.label(text="First-time installs" if label == "Installed" else label)
-            for name in names:
-                column.label(text=name, icon='DOT')
+            for index, name in enumerate(names):
+                if host_changes:
+                    draw_host_change(column, run, group, index, name, host_statuses)
+                else:
+                    column.label(text=name, icon='DOT')
 
 
 def draw_devices(box, p):
