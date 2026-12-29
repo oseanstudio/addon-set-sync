@@ -11,7 +11,7 @@
 bl_info = {
     "name": "Addon Set Sync",
     "author": "Asset Library XOX",
-    "version": (1, 2, 2),
+    "version": (1, 2, 3),
     "blender": (4, 2, 0),
     "location": "Preferences > Add-ons > Addon Set Sync",
     "description": "Export enabled add-ons/extensions to a portable installer "
@@ -313,6 +313,10 @@ class ADDON_SET_SYNC_addon_preferences(AddonPreferences):
         description="Applies to the next Host you add. Use when this Client can’t start the connection but the Host can. Add-ons still sync from Host to Client",
         default=False)
     ts_auto: BoolProperty(name="Auto-install new add-ons and updates", default=True, update=tailscale_sync.changed)
+    ts_receive_popups: BoolProperty(
+        name="Show a popup when add-ons arrive",
+        description="Show what finished installing or updating from a Host while Blender is open",
+        default=True)
     ts_remove: BoolProperty(
         name="Remove synced add-ons when the Host removes them",
         description="Only removes unchanged copies that Addon Set Sync installed on this computer",

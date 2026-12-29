@@ -24,7 +24,7 @@ when automatic updates are disabled. Scheduled updates still install
 after Blender closes.
 
 To publish another release, update the manifest and add-on version together,
-commit the changes, and push a matching version tag such as `v1.2.3`. The GitHub
+commit the changes, and push a matching version tag such as `v1.2.4`. The GitHub
 workflow packages the source and attaches the versioned ZIP to a stable
 GitHub Release. Pushes without a release tag do not update installed copies.
 
@@ -65,6 +65,9 @@ baseline, and dated rows show when the Client detected later changes.
 Expand a dated row to see each add-on's current status on this computer.
 Use **Install** for a pending install and **Enable** to turn on an installed
 add-on. Updates that need approval can also be approved from the same row.
+While Blender is open, a popup lists the add-ons that just installed or
+updated from a Host. Turn off **Show a popup when add-ons arrive** in
+**Sync options** to keep receiving add-ons without popups.
 An enabled Python add-on is reloaded after a successful update while Blender
 is open. Disabled add-ons stay disabled unless you sync enabled states.
 Add-ons with compiled components can require a Blender restart.

@@ -407,6 +407,35 @@ def request(p, hosts, host=None, *, kind="sync", approval=""):
     _job, _busy = (kind, host), True
 
 
+def show_received_popup(host, applied):
+    if bpy.app.background:
+        return
+    items = [(label, name) for group, label in (("installed", "Installed"), ("updated", "Updated"))
+             for name in applied[group]]
+    if not items:
+        return
+    context = bpy.context
+    manager = context.window_manager
+    if manager is None:
+        return
+    window = context.window or (manager.windows[0] if manager.windows else None)
+    if window is None:
+        return
+
+    def draw(menu, _context):
+        column = menu.layout.column(align=True)
+        for label, name in items[:8]:
+            column.label(text=f"{label} · {name}")
+        if len(items) > 8:
+            column.label(text=f"{len(items) - 8} more · See Add-ons from Host")
+
+    try:
+        with context.temp_override(window=window):
+            manager.popup_menu(draw, title=f"Add-ons received from {computer_name(host['ip'])}", icon='CHECKMARK')
+    except (RuntimeError, ValueError, ReferenceError) as error:
+        print(f"Addon Set Sync notification: {error}")
+
+
 def apply(p, result, job):
     global _warnings, _status, _last, _pairing
     kind, host = job
@@ -517,6 +546,8 @@ def apply(p, result, job):
         _last = f"{count} changes applied"
         if reloaded:
             _last += f" · {reloaded} reloaded"
+        if p.ts_receive_popups:
+            show_received_popup(host, applied)
 
 
 def poll_pair():
@@ -1543,6 +1574,7 @@ def draw_settings(box, p, can_update):
         box.prop(p, "ts_enabled_only", text="Share only enabled add-ons")
     if p.ts_client:
         box.prop(p, "ts_auto", text="Install updates automatically")
+        box.prop(p, "ts_receive_popups")
     if p.ts_host or p.ts_client:
         options = box.column(align=True)
         options.use_property_decorate = False
