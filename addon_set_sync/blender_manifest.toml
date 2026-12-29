@@ -1,0 +1,14 @@
+schema_version = "1.0.0"
+id = "addon_set_sync"
+version = "1.1.26"
+name = "Addon Set Sync"
+tagline = "Carry your enabled add-ons to another computer"
+maintainer = "Asset Library XOX"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+network = "Share add-ons over Tailscale and check GitHub for updates"
+files = "Read and write add-on archives and installed add-ons"
+clipboard = "Copy the enabled add-on list and manual pairing keys"
