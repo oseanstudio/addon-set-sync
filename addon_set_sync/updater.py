@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -72,7 +73,11 @@ def write_status(root, state, **details):
 def fetch(url, limit):
     request = Request(url, headers={"User-Agent": "Addon-Set-Sync-Updater",
                                    "Accept": "application/vnd.github+json" if url == LATEST else "application/octet-stream"})
-    with urlopen(request, timeout=20) as response:
+    context = ssl.create_default_context()
+    system_certs = Path("/etc/ssl/cert.pem")
+    if sys.platform == "darwin" and system_certs.is_file():
+        context.load_verify_locations(cafile=str(system_certs))
+    with urlopen(request, timeout=20, context=context) as response:
         target = urlsplit(response.geturl())
         if target.scheme != "https" or target.hostname not in DESTINATIONS:
             raise ValueError("Unexpected GitHub download destination")

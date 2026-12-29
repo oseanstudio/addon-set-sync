@@ -19,7 +19,7 @@ The first time after signing in, open Blender to start the updater if the
 background sync service has not started it already.
 
 To publish another release, update the manifest and add-on version together,
-commit the changes, and push a matching version tag such as `v1.1.27`. The GitHub
+commit the changes, and push a matching version tag such as `v1.1.28`. The GitHub
 workflow packages the source and attaches the versioned ZIP to a stable
 GitHub Release. Pushes without a release tag do not update installed copies.
 
