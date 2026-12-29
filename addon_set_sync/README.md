@@ -18,8 +18,13 @@ live outside the package and are preserved. Blender must allow online access.
 The first time after signing in, open Blender to start the updater if the
 background sync service has not started it already.
 
+Use **Check for Updates** under **Sync options** to check GitHub and install
+an available release in the current Blender session. The button also works
+when automatic updates are disabled. Scheduled updates still install
+after Blender closes.
+
 To publish another release, update the manifest and add-on version together,
-commit the changes, and push a matching version tag such as `v1.1.29`. The GitHub
+commit the changes, and push a matching version tag such as `v1.1.30`. The GitHub
 workflow packages the source and attaches the versioned ZIP to a stable
 GitHub Release. Pushes without a release tag do not update installed copies.
 

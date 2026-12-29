@@ -27,7 +27,9 @@ RETRY = 15 * 60
 PAUSED = "release-updates-paused"
 PENDING = "release-update-pending"
 STATUS = "release-update-status.json"
+UPDATE_ZIP = "addon_set_sync.zip"
 CREATE_HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+UPDATE_ERRORS = (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile, subprocess.SubprocessError)
 
 
 def version(text):
@@ -106,7 +108,7 @@ def latest_release(current):
     raise ValueError("GitHub release has no verified Addon Set Sync ZIP")
 
 
-def download_release(url, digest, release, blender, folder):
+def download_release(url, digest, release, blender, folder=None):
     from io import BytesIO
     data = fetch(url, LIMIT)
     if hashlib.sha256(data).hexdigest() != digest:
@@ -126,9 +128,25 @@ def download_release(url, digest, release, blender, folder):
         if (blender < version(manifest["blender_version_min"])
                 or (manifest.get("blender_version_max") and blender >= version(manifest["blender_version_max"]))):
             raise ValueError("The release does not support this Blender version")
-        for item in members:
-            # Write regular files ourselves. The archive cannot supply paths or links.
-            (folder / item.filename).write_bytes(archive.read(item))
+        if folder is not None:
+            for item in members:
+                # Write regular files ourselves. The archive cannot supply paths or links.
+                (folder / item.filename).write_bytes(archive.read(item))
+    return data
+
+
+def download_for_blender(package, stage, blender):
+    try:
+        update = latest_release(installed_version(package))
+        if update is None:
+            write_status(stage, "current")
+            return
+        release, url, digest = update
+        data = download_release(url, digest, release, blender)
+        (stage / UPDATE_ZIP).write_bytes(data)
+        write_status(stage, "ready", version=".".join(map(str, release)))
+    except UPDATE_ERRORS as error:
+        write_status(stage, "retry", message=str(error)[:240])
 
 
 def blender_running():
@@ -195,7 +213,7 @@ def run(package, root, blender, acquire):
                             return True
                 elif not (root / STATUS).exists() or json.loads((root / STATUS).read_bytes()).get("state") != "installed":
                     write_status(root, "current")
-            except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
+            except UPDATE_ERRORS as error:
                 write_status(root, "retry", message=str(error)[:240])
                 delay = RETRY
             for _ in range(delay // 10):
@@ -206,8 +224,11 @@ def run(package, root, blender, acquire):
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from background import acquire
-
     package, root, blender = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
-    if run(package, root, version(blender), acquire):
-        start(sys.executable, package, root, blender)
+    if sys.argv[4:] == ["--download"]:
+        download_for_blender(package, root, version(blender))
+    else:
+        from background import acquire
+
+        if run(package, root, version(blender), acquire):
+            start(sys.executable, package, root, blender)

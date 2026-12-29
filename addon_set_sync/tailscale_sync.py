@@ -14,6 +14,7 @@ import bpy
 from bpy.props import StringProperty
 from bpy.types import Operator
 
+from . import VERSION
 from . import background, catalog, common, devices, history, install, mydrive, peer, updater
 
 _process = _run = None
@@ -33,6 +34,8 @@ _report_view = ""
 _share_addons = {}
 _leaving = False
 _foreground = _sync_lock = None
+_release_check = None
+_release_notice = None
 _secret = re.compile(r"password|secret|token|auth|key|credential|login|cookie|session", re.I)
 
 
@@ -216,6 +219,100 @@ def configure_release_updates(p, _context):
         updater.start(str(bundled_python()), package, root, blender)
     except (OSError, ValueError) as error:
         print(f"Addon Set Sync update service: {error}")
+
+
+def stop_release_check():
+    global _release_check
+    if _release_check is None:
+        return
+    if bpy.app.timers.is_registered(finish_release_check):
+        bpy.app.timers.unregister(finish_release_check)
+    process, stage = _release_check
+    _release_check = None
+    try:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=2)
+    except (ProcessLookupError, subprocess.TimeoutExpired):
+        pass
+    finally:
+        stage.cleanup()
+
+
+def finish_release_check():
+    global _release_check, _release_notice
+    process, stage = _release_check
+    if process.poll() is None:
+        return 0.3
+    # The extension installer unregisters this add-on. Keep the completed job
+    # local so unregister does not remove the ZIP while Blender is installing it.
+    _release_check = None
+    try:
+        folder = Path(stage.name)
+        status = catalog._read_index(folder / updater.STATUS)
+        if process.returncode or status.get("state") not in {"current", "ready"}:
+            raise ValueError(status.get("message") or "The update helper did not return a result")
+        if status["state"] == "ready":
+            package = Path(common.self_dir())
+            version = updater.version(status["version"])
+            repo_name = package.parent.name
+            repo = common.find_repo(bpy.context, repo_name)
+            if repo is None or Path(common.repo_directory(repo)).resolve() != package.parent.resolve():
+                raise ValueError("The add-on's extension repository is unavailable")
+            if version > updater.installed_version(package):
+                result = bpy.ops.extensions.package_install_files(
+                    'EXEC_DEFAULT', filepath=str(folder / updater.UPDATE_ZIP),
+                    repo=repo_name, enable_on_install=True)
+                loaded = sys.modules.get(__package__)
+                if ('FINISHED' not in result or not getattr(loaded, "__addon_enabled__", False)
+                        or getattr(loaded, "VERSION", VERSION) < version):
+                    raise ValueError("Blender could not install and reload the update")
+                loaded.tailscale_sync._release_notice = (f"Updated to Addon Set Sync {status['version']}", 'CHECKMARK')
+        _release_notice = ("Addon Set Sync is up to date", 'CHECKMARK')
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"Addon Set Sync update check: {error}")
+        _release_notice = ("Update could not be completed. See Blender's console for details.", 'ERROR')
+    finally:
+        stage.cleanup()
+        mydrive._redraw()
+    return None
+
+
+class ADDON_SET_SYNC_OT_check_updates(Operator):
+    bl_idname = "addon_set_sync.check_updates"
+    bl_label = "Check for Updates"
+    bl_description = "Check GitHub and install an available Addon Set Sync update now"
+
+    def execute(self, context):
+        global _release_check, _release_notice
+        if _release_check is not None:
+            return {'FINISHED'}
+        if not getattr(bpy.app, "online_access", common.online_ok(context)):
+            self.report({'WARNING'}, "Allow Online Access in Blender to check for updates")
+            return {'CANCELLED'}
+        package = Path(common.self_dir())
+        if not updater.supported_install(package):
+            self.report({'WARNING'}, "Install Addon Set Sync in the User Default repository")
+            return {'CANCELLED'}
+        stage = None
+        try:
+            stage = tempfile.TemporaryDirectory(prefix="addon-set-sync-release-", ignore_cleanup_errors=True)
+            blender = ".".join(map(str, bpy.app.version[:3]))
+            process = subprocess.Popen(
+                [str(bundled_python()), "-I", "-B", str(package / "updater.py"),
+                 str(package), stage.name, blender, "--download"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=updater.CREATE_HIDDEN)
+        except (OSError, ValueError) as error:
+            if stage is not None:
+                stage.cleanup()
+            self.report({'ERROR'}, f"Could not start update check: {error}")
+            return {'CANCELLED'}
+        _release_check = process, stage
+        _release_notice = None
+        bpy.app.timers.register(finish_release_check, first_interval=0.2, persistent=True)
+        mydrive._redraw()
+        return {'FINISHED'}
 
 
 def launch():
@@ -608,7 +705,7 @@ class ADDON_SET_SYNC_OT_share_addons(Operator):
 
 
 classes = (ADDON_SET_SYNC_OT_peer, ADDON_SET_SYNC_OT_unpair,
-           ADDON_SET_SYNC_OT_share_addons, *devices.classes)
+           ADDON_SET_SYNC_OT_share_addons, ADDON_SET_SYNC_OT_check_updates, *devices.classes)
 
 
 def connection_status(enabled, seen):
@@ -970,9 +1067,22 @@ def draw_devices(box, p):
 def draw_settings(box, p):
     if updater.supported_install(Path(common.self_dir())):
         box.prop(p, "auto_update_release")
+        row = box.row()
+        row.enabled = _release_check is None
+        row.operator(ADDON_SET_SYNC_OT_check_updates.bl_idname, icon='FILE_REFRESH')
         status = catalog._read_index(config_dir() / updater.STATUS)
-        if p.auto_update_release and status.get("state") == "ready":
-            box.label(text=f"Update {status['version']} ready. Close Blender to install.", icon='INFO')
+        if _release_check is not None:
+            box.label(text="Checking GitHub for updates...", icon='TIME')
+        elif _release_notice is not None:
+            message, icon = _release_notice
+            box.label(text=message, icon=icon)
+        elif p.auto_update_release and status.get("state") == "ready":
+            try:
+                ready_version = updater.version(status["version"])
+            except (KeyError, TypeError, ValueError):
+                ready_version = ()
+            if ready_version > VERSION:
+                box.label(text=f"Update {status['version']} ready. Close Blender to install.", icon='INFO')
     if (config_dir() / "background.json").is_file():
         box.prop(p, "ts_background", text="Sync while Blender is closed")
     if p.ts_host:

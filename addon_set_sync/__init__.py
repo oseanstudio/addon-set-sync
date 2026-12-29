@@ -11,13 +11,14 @@
 bl_info = {
     "name": "Addon Set Sync",
     "author": "Asset Library XOX",
-    "version": (1, 1, 28),
+    "version": (1, 1, 29),
     "blender": (4, 2, 0),
     "location": "Preferences > Add-ons > Addon Set Sync",
     "description": "Export enabled add-ons/extensions to a portable installer "
                    "and restore them on another computer in one click",
     "category": "System",
 }
+VERSION = bl_info["version"]
 
 import os
 import traceback
@@ -428,6 +429,7 @@ def _start_release_updates():
 def unregister():
     tailscale_sync.devices.stop()
     tailscale_sync.stop()
+    tailscale_sync.stop_release_check()
     tailscale_sync.release_background()
     try:
         if bpy.app.timers.is_registered(_auto_apply_tick):
