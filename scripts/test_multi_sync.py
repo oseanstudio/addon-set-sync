@@ -50,6 +50,8 @@ class MultiHostTest(unittest.TestCase):
                                             send_response=lambda status: None, send_error=lambda status: None,
                                             send_header=lambda *args: None, end_headers=lambda: None)
                         for ip in clients}
+            for handler in handlers.values():
+                handler.send_pair_key = lambda key, h=handler: peer.Handler.send_pair_key(h, key)
 
             def idle(_r, _w, _x, timeout):
                 time.sleep(min(0.02, timeout))
@@ -76,6 +78,22 @@ class MultiHostTest(unittest.TestCase):
             self.assertIsNone(pairing.selection(clients[1]))
             pairing.revoke(clients[0])
             self.assertEqual(set(pairing.clients()), {clients[1]})
+
+    def test_invitation_is_bound_to_one_client_and_can_be_cancelled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pairing = peer.Pairings(Path(tmp), "f" * 64)
+            selected, other = "100.70.0.3", "100.70.0.4"
+            pairing.invite(selected)
+            pairing.invite(other)
+            self.assertEqual(set(pairing.clients()), set())
+            self.assertIsNone(pairing.accept_invitation("100.70.0.5"))
+            pairing.cancel_invitation(other)
+            self.assertIsNone(pairing.accept_invitation(other))
+            key = pairing.accept_invitation(selected)
+            self.assertIn(key, pairing.keys(selected))
+            self.assertIsNone(pairing.accept_invitation(selected))
+            self.assertEqual(set(pairing.clients()), {selected})
+            self.assertFalse(pairing.invitations())
 
     def test_two_host_transfer_and_offline_isolation(self):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
@@ -139,10 +157,19 @@ class MultiHostTest(unittest.TestCase):
                             return
                         time.sleep(.02)
 
-                approver = threading.Thread(target=approve, daemon=True)
-                approver.start()
-                key = peer.fetch(address_id, "", "/pair")
-                approver.join(4)
+                if i == 0:
+                    approver = threading.Thread(target=approve, daemon=True)
+                    approver.start()
+                    key = peer.fetch(address_id, "", "/pair")
+                    approver.join(4)
+                else:
+                    self.assertIsNone(peer.fetch(address_id, "", "/pair-preapproved"))
+                    server.pairings.invite("127.0.0.1")
+                    self.assertFalse(server.pairings.clients())
+                    self.assertFalse(list(session.glob("pair-*.json")))
+                    key = peer.fetch(address_id, "", "/pair-preapproved")
+                    self.assertIn("127.0.0.1", server.pairings.clients())
+                    self.assertIsNone(peer.fetch(address_id, "", "/pair-preapproved"))
                 hosts.append(connections.link(address_id, key))
 
             profile = root / "client"

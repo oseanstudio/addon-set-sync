@@ -24,7 +24,7 @@ when automatic updates are disabled. Scheduled updates still install
 after Blender closes.
 
 To publish another release, update the manifest and add-on version together,
-commit the changes, and push a matching version tag such as `v1.2.1`. The GitHub
+commit the changes, and push a matching version tag such as `v1.2.2`. The GitHub
 workflow packages the source and attaches the versioned ZIP to a stable
 GitHub Release. Pushes without a release tag do not update installed copies.
 
@@ -51,7 +51,9 @@ Use **Add Host** to pair with each upstream computer. Existing pairings carry
 over from earlier versions. **Receiving from Hosts** lists each source and
 its connection status. Select a Host to see its last sync, add-ons, and history.
 **Sharing with Clients** shows approved Clients and incoming requests.
-Use **Copy Client Setup** to share instructions for adding another Client.
+Use **Add Client** to preapprove a specific computer. Pairing finishes
+automatically when that Client selects the same Host under **Add Host**.
+The Host can cancel a preapproval before the Client connects.
 **Needs Attention** collects approvals, incompatible packages, and restarts.
 **Copy Diagnostics** copies versions, connection states and error categories,
 without pairing keys, network addresses, file paths, or raw error messages.
@@ -96,15 +98,14 @@ Client's latest complete inventory. It includes add-ons outside the
 current sync selection. Clients need version 1.1.11 or later to report IDs,
 and Hosts need version 1.1.12 or later to show both directions.
 
-1. Turn on **Host** and keep the Addon Set Sync preferences open.
-2. On the other computer, turn on **Client**, choose a computer under **Add Host**
-   and click **Pair with Host**. Repeat for each Host. Only choose a Host
-   you trust to supply executable code. Auto-install starts on. Turn it
-   off first if you want to approve each installation.
-3. On the Host check the requesting computer's name and Tailscale address.
-   Click **Approve** within two minutes or **Decline**. The Client gets a
-   device-specific key over Tailscale and starts syncing. Save Preferences
-   on both computers to remember the pairing.
+1. Turn on **Host** and select the other computer under **Add Client**.
+2. On that Client, turn on **Client** and choose the Host under **Add Host**.
+   The two selections complete the pairing. Only choose a Host you trust
+   to supply executable code. Turn off automatic installs first if you
+   want to approve each individual install.
+3. For a Host that hasn't preapproved the Client, click **Pair with Host**.
+   The Host can then click **Approve** or **Decline** within two minutes.
+   Save Preferences to remember the pairing.
 
 The computer list refreshes every 30 seconds. In **Sync options → Advanced
 connections**, **Pair using a key instead**

@@ -13,7 +13,6 @@ from . import common, mydrive, peer
 
 _devices = {}
 _self_ip = ""
-_self_name = ""
 _message = ""
 _process = _output = None
 _deadline = 0
@@ -70,7 +69,7 @@ def refresh():
 
 
 def scan():
-    global _process, _output, _deadline, _devices, _message, _self_ip, _self_name
+    global _process, _output, _deadline, _devices, _message, _self_ip
     prefs = mydrive._prefs()
     if not prefs or not (prefs.ts_client or prefs.ts_host):
         close_scan()
@@ -100,7 +99,6 @@ def scan():
         status = json.load(_output)
         _devices = computers(status, aliases)
         own = status.get("Self") or {}
-        _self_name = (own.get("DNSName") or "").split(".")[0] or own.get("HostName") or ""
         _self_ip = ""
         for ip in own.get("TailscaleIPs", []):
             try:
@@ -132,7 +130,7 @@ class ADDON_SET_SYNC_OT_computer(bpy.types.Operator):
         if self.target == "refresh":
             refresh()
             return {'FINISHED'}
-        if self.target not in {"ts_ip", "ts_dial"}:
+        if self.target not in {"ts_ip", "ts_dial", "invite_client"}:
             return {'CANCELLED'}
         ip = self.ip.strip()
         try:
@@ -141,27 +139,46 @@ class ADDON_SET_SYNC_OT_computer(bpy.types.Operator):
         except ValueError:
             self.report({'ERROR'}, "Enter a Tailscale IPv4 address")
             return {'CANCELLED'}
-        setattr(mydrive._prefs(), self.target, ip)
+        if self.target == "invite_client":
+            return bpy.ops.addon_set_sync.peer(action="invite_client", token=ip)
+        prefs = mydrive._prefs()
+        if prefs is None:
+            return {'CANCELLED'}
+        setattr(prefs, self.target, ip)
+        if self.target == "ts_ip" and ip and prefs.ts_client:
+            bpy.ops.addon_set_sync.peer(action="try_preapproval")
         return {'FINISHED'}
 
 
 def choices(layout, field):
     prefs = mydrive._prefs()
-    current = getattr(prefs, field)
-    existing = {entry.ip for entry in (prefs.ts_hosts if field == "ts_ip" else prefs.ts_reverse_clients)}
+    if prefs is None:
+        return
+    current = getattr(prefs, field, "")
+    if field == "invite_client":
+        from . import tailscale_sync
+
+        pairs = tailscale_sync.registry(prefs)
+        existing = pairs.invitations() | pairs.clients().keys()
+    else:
+        existing = {entry.ip for entry in (prefs.ts_hosts if field == "ts_ip" else prefs.ts_reverse_clients)}
     layout.operator_context = 'INVOKE_DEFAULT'
     def option(label, ip, manual=False):
         op = layout.operator("addon_set_sync.computer", text=label,
                              icon='CHECKMARK' if not manual and ip == current else 'NONE')
         op.target, op.ip, op.manual = field, ip, manual
-    option("None", "")
-    layout.separator()
+    if field != "invite_client":
+        option("None", "")
+        layout.separator()
     for ip, (name, system, state) in _devices.items():
         if ip in existing:
             continue
         option(f"{name}  ·  {system}  ·  {state}  ·  {ip}", ip)
     layout.separator()
     option("Enter IP manually...", current, True)
+    if field == "invite_client":
+        op = layout.operator("addon_set_sync.computer", text="Refresh computer list", icon='FILE_REFRESH')
+        op.target = "refresh"
 
 
 class ADDON_SET_SYNC_MT_hosts(bpy.types.Menu):
@@ -176,6 +193,13 @@ class ADDON_SET_SYNC_MT_clients(bpy.types.Menu):
 
     def draw(self, context):
         choices(self.layout, "ts_dial")
+
+
+class ADDON_SET_SYNC_MT_invite_clients(bpy.types.Menu):
+    bl_label = "Preapprove a Client"
+
+    def draw(self, context):
+        choices(self.layout, "invite_client")
 
 
 def draw_status(box):
@@ -197,5 +221,6 @@ def picker(box, prefs, field, label=None):
     row.operator("addon_set_sync.computer", text="", icon='FILE_REFRESH').target = "refresh"
 
 
-classes = (ADDON_SET_SYNC_OT_computer, ADDON_SET_SYNC_MT_hosts, ADDON_SET_SYNC_MT_clients)
+classes = (ADDON_SET_SYNC_OT_computer, ADDON_SET_SYNC_MT_hosts, ADDON_SET_SYNC_MT_clients,
+           ADDON_SET_SYNC_MT_invite_clients)
 

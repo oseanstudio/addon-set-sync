@@ -93,12 +93,37 @@ class Pairings:
 
     def approve(self, ip):
         self.set_grant(ip, secrets.token_hex(32))
+        self.cancel_invitation(ip)
         self.report_path(ip).unlink(missing_ok=True)
         self.touch(ip)
         return self.keys(ip)[0]
 
     def revoke(self, ip):
+        self.cancel_invitation(ip)
         self.set_grant(ip, "")
+
+    def invitation_path(self, ip):
+        return self.folder / (address(ip) + ".invite")
+
+    def invite(self, ip):
+        path = self.invitation_path(ip)
+        if self.grant(ip) or ip in self.clients():
+            raise ValueError("This Client is already paired")
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    def invitations(self):
+        return {path.stem for path in self.folder.glob("*.invite")}
+
+    def cancel_invitation(self, ip):
+        self.invitation_path(ip).unlink(missing_ok=True)
+
+    def accept_invitation(self, ip):
+        try:
+            self.invitation_path(ip).unlink()
+        except FileNotFoundError:
+            return None
+        return self.approve(ip)
 
     def touch(self, ip):
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -136,12 +161,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def pair(self, ip):
+    def send_pair_key(self, key):
+        payload = key.encode("ascii")
+        self.send_response(200)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def pair(self, ip, preapproved_only=False):
         folder = self.server.pair_folder
         with self.server.pair_lock:
-            if not folder or ip in self.server.pending_clients or len(self.server.pending_clients) >= 8:
+            if not folder or ip in self.server.pending_clients:
                 return self.send_error(409)
-            self.server.pending_clients.add(ip)
+            key = self.server.pairings.accept_invitation(ip)
+            if not key:
+                if preapproved_only:
+                    return self.send_error(404)
+                if len(self.server.pending_clients) >= 8:
+                    return self.send_error(409)
+                self.server.pending_clients.add(ip)
+        if key:
+            return self.send_pair_key(key)
         token = secrets.token_hex(32)
         pending = folder / ("pair-" + token + ".json")
         decision = folder / (token + ".reply")
@@ -152,15 +193,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if decision.exists():
                     if not read(decision).get("approve"):
                         return self.send_error(403)
-                    payload = self.server.pairings.approve(ip).encode()
-                    self.send_response(200)
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("Content-Length", str(len(payload)))
-                    self.end_headers()
-                    self.wfile.write(payload)
-                    return
+                    return self.send_pair_key(self.server.pairings.approve(ip))
                 if not folder.exists():
                     return
+                with self.server.pair_lock:
+                    key = self.server.pairings.accept_invitation(ip)
+                if key:
+                    return self.send_pair_key(key)
                 if select.select([self.connection], [], [], 0.25)[0]:
                     return  # The requesting Client disconnected or cancelled.
             self.send_error(408)
@@ -181,6 +220,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ip = address(self.client_address[0])
         if self.path == "/pair":
             return self.pair(ip)
+        if self.path == "/pair-preapproved":
+            return self.pair(ip, preapproved_only=True)
         if self.path != "/index" and self.path not in self.server.snapshot[1]:
             return self.send_error(404)
         self.authorized("get")
@@ -326,7 +367,8 @@ class ReverseConnections:
 
 
 def fetch(ip, key, route="/index", target=None, size=None, listener=None, report=None):
-    if route == "/pair":
+    pairing = route in {"/pair", "/pair-preapproved"}
+    if pairing:
         address(ip)  # Never pair with an unspecified incoming Host.
     # An incoming connection may be from a shared node absent from the local peer list.
     # Authenticate its index with the pairing key even when the address is unknown.
@@ -346,12 +388,14 @@ def fetch(ip, key, route="/index", target=None, size=None, listener=None, report
         if listener:
             conn.sock = sock
             conn.sock.settimeout(30)
-        if route == "/pair":
-            conn.timeout = 130
+        if pairing:
+            conn.timeout = 130 if route == "/pair" else 6
             if listener:
-                conn.sock.settimeout(130)
+                conn.sock.settimeout(conn.timeout)
             conn.request("GET", route)
             response = conn.getresponse()
+            if route == "/pair-preapproved" and response.status == 404:
+                return None
             if response.status != 200:
                 raise ValueError({403: "Pairing declined or Host needs an update",
                                   408: "Pairing expired", 409: "Host is handling another request"}
@@ -650,7 +694,8 @@ class Worker:
                     raise ValueError("Select another computer")
                 listener = self.reverse(config, ip)
                 if config.get("pair"):
-                    paired = fetch(config["ip"], "", "/pair", listener=listener)
+                    route = "/pair-preapproved" if config.get("preapproved_only") else "/pair"
+                    paired = fetch(config["ip"], "", route, listener=listener)
                     return dict(status="Paired with " + config["ip"], paired=paired, warnings=warnings,
                                 host_warnings=host_warnings, actions=[])
                 if not config["key"]:

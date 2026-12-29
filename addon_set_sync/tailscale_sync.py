@@ -5,7 +5,6 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -424,7 +423,9 @@ def apply(p, result, job):
             write_background(p)
             _last = "Paired. Save Blender Preferences to remember this Host."
         else:
-            _last = next(iter(result["warnings"]), "Pairing did not complete")
+            fallback = ("Click Pair with Host to request approval."
+                        if host.get("preapproved_only") else "Pairing did not complete")
+            _last = next(iter(result["warnings"]), fallback)
         return
     _warnings = result.get("host_warnings", result["warnings"] if host is None else [])
     _status = result["status"].split("  /  ")[0] if not host else ""
@@ -732,7 +733,7 @@ class ADDON_SET_SYNC_OT_peer(Operator):
                 return {'CANCELLED'}
             catalog._write_index(reply, {"approve": self.action == "approve"})
             self.report({'INFO'}, "Pairing approved" if self.action == "approve" else "Pairing declined")
-        elif self.action == "pair":
+        elif self.action in {"pair", "try_preapproval"}:
             if _pairing or not prefs.ts_client:
                 return {'CANCELLED'}
             try:
@@ -742,7 +743,8 @@ class ADDON_SET_SYNC_OT_peer(Operator):
             except ValueError as error:
                 self.report({'WARNING'}, str(error))
                 return {'CANCELLED'}
-            _pairing = dict(ip=ip, listen=prefs.ts_listen, key="")
+            _pairing = dict(ip=ip, listen=prefs.ts_listen, key="",
+                            preapproved_only=self.action == "try_preapproval")
             _last = ""
             start()
         elif self.action == "repair_host":
@@ -802,14 +804,22 @@ class ADDON_SET_SYNC_OT_peer(Operator):
         elif self.action == "copy_diagnostics":
             context.window_manager.clipboard = diagnostics(prefs, hosts)
             self.report({'INFO'}, "Sync diagnostics copied")
-        elif self.action == "copy_invite" and prefs.ts_host:
-            name = devices._self_name or socket.gethostname()
-            address = f" (Tailscale address {devices._self_ip})" if devices._self_ip else ""
-            context.window_manager.clipboard = (
-                "In Blender Preferences > Add-ons > Addon Set Sync, turn on Client. "
-                f"Choose {name}{address} under Add Host and click Pair with Host. "
-                "Approve the request on the Host.")
-            self.report({'INFO'}, "Client setup instructions copied")
+        elif self.action in {"invite_client", "cancel_invitation"}:
+            if not prefs.ts_host or not prefs.ts_host_key:
+                return {'CANCELLED'}
+            try:
+                ip = peer.address(self.token)
+                if ip == devices._self_ip:
+                    raise ValueError("Choose a different computer")
+                pairs = registry(prefs)
+                if self.action == "invite_client":
+                    pairs.invite(ip)
+                else:
+                    pairs.cancel_invitation(ip)
+            except (OSError, ValueError) as error:
+                self.report({'WARNING'}, str(error))
+                return {'CANCELLED'}
+            mydrive._redraw()
         elif self.action == "copy":
             context.window_manager.clipboard = prefs.ts_host_key
             self.report({'INFO'}, "Host pairing key copied")
@@ -1017,8 +1027,14 @@ def draw_clients(box, p):
     header = box.row(align=True)
     header.label(text=f"Sharing with Clients ({len(_clients)})", icon='EXPORT')
     if p.ts_host:
-        header.operator("addon_set_sync.peer", text="Copy Client Setup", icon='COPYDOWN').action = "copy_invite"
+        header.menu("ADDON_SET_SYNC_MT_invite_clients", text="Add Client", icon='ADD')
         box.label(text="Sharing enabled add-ons only" if p.ts_enabled_only else "Sharing all add-ons")
+        if p.ts_host_key:
+            for ip in sorted(registry(p).invitations(), key=lambda value: computer_name(value).casefold()):
+                row = box.row(align=True)
+                row.label(text=f"{computer_name(ip)} · Waiting for Client to select this Host", icon='TIME')
+                op = row.operator("addon_set_sync.peer", text="Cancel")
+                op.action, op.token = "cancel_invitation", ip
     for ip, seen in sorted(_clients.items(), key=lambda entry: computer_name(entry[0]).casefold()):
         name = computer_name(ip)
         row = box.row(align=True)
@@ -1456,7 +1472,9 @@ def draw_history_runs(details, runs, selected, action="history_run", *, host_sta
 def draw_devices(box, p):
     if _pairing:
         row = box.row(align=True)
-        row.label(text=f"Waiting for approval on {computer_name(_pairing['ip'])}", icon='TIME')
+        name = computer_name(_pairing["ip"])
+        message = f"Checking for preapproval on {name}" if _pairing.get("preapproved_only") else f"Waiting for approval on {name}"
+        row.label(text=message, icon='TIME')
         row.operator("addon_set_sync.peer", text="Cancel").action = "cancel_pair"
         return
     devices.picker(box, p, "ts_ip", label="Add Host")

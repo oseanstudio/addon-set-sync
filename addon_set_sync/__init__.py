@@ -11,7 +11,7 @@
 bl_info = {
     "name": "Addon Set Sync",
     "author": "Asset Library XOX",
-    "version": (1, 2, 0),
+    "version": (1, 2, 1),
     "blender": (4, 2, 0),
     "location": "Preferences > Add-ons > Addon Set Sync",
     "description": "Export enabled add-ons/extensions to a portable installer "
