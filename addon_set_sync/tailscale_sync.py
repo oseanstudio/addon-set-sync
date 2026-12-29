@@ -15,7 +15,7 @@ from bpy.props import StringProperty
 from bpy.types import Operator
 
 from . import VERSION
-from . import background, catalog, common, devices, history, install, mydrive, peer, updater
+from . import background, catalog, common, devices, history, install, live_update, mydrive, peer, updater
 
 _process = _run = None
 _busy = False
@@ -403,6 +403,8 @@ def apply(p, result):
     path = ledger(p)
     managed = peer.read(path)
     ignored = peer.ignored_addons(config_dir())
+    reloaded = 0
+    restart = []
     for action in result["actions"]:
         key = action["key"]
         if key in ignored:
@@ -425,18 +427,26 @@ def apply(p, result):
                 if module in common.enabled_modules():
                     bpy.ops.preferences.addon_disable(module=module)
                 continue
+            module = module_for(source) if source else (
+                "bl_ext.user_default." + item["id"] if item["kind"] == "extension" else item["id"])
             if action["current"] != item["digest"]:
                 if not action.get("download"):
                     continue
-                install.swap(action, source, root_for(item["kind"], source), _run, bpy.app.version)
+                target = root_for(item["kind"], source)
+                if source:
+                    keep_enabled = not p.ts_state or item.get("enabled", True)
+                    loaded, needs_restart = live_update.update(action, source, target, _run, module, keep_enabled)
+                    reloaded += loaded
+                    if needs_restart:
+                        restart.append(item["name"])
+                else:
+                    install.swap(action, source, target, _run, bpy.app.version)
                 applied["updated" if source else "installed"].append(item["name"])
                 managed[key] = history.received_record(item, source, record)
                 catalog._write_index(path, managed)
                 bpy.utils.refresh_script_paths()
             elif not source:
                 continue
-            module = module_for(source) if source else (
-                "bl_ext.user_default." + item["id"] if item["kind"] == "extension" else item["id"])
             if p.ts_state and "enabled" in item and (module in common.enabled_modules()) != item["enabled"]:
                 op = bpy.ops.preferences.addon_enable if item["enabled"] else bpy.ops.preferences.addon_disable
                 if 'FINISHED' not in op(module=module):
@@ -452,7 +462,11 @@ def apply(p, result):
                        installed_sources=installed_sources)
     count = sum(map(len, applied.values()))
     if count:
-        _last = f"{count} changed on disk. Restart Blender to reload."
+        _last = f"{count} changes applied"
+        if reloaded:
+            _last += f" · {reloaded} reloaded"
+        if restart:
+            _last += f" · Restart Blender to load {', '.join(restart)}"
 
 
 def poll_pair():
@@ -794,6 +808,7 @@ def draw_pairings(box, p):
         if side == "client":
             expanded = ip in {_report_client, _share_client}
             row = box.row(align=True)
+            row.alignment = 'LEFT'
             op = row.operator("addon_set_sync.peer", text="Manage Client",
                               icon='TRIA_DOWN' if expanded else 'TRIA_RIGHT')
             op.action, op.token = "client_details", ip
@@ -899,8 +914,10 @@ def draw_shared_addons(panel, prefs, ip):
 
 def disclosure(layout, p, field, label):
     expanded = getattr(p, field)
-    layout.prop(p, field, text=label, emboss=False,
-                icon='TRIA_DOWN' if expanded else 'TRIA_RIGHT')
+    row = layout.row(align=True)
+    row.alignment = 'LEFT'
+    row.prop(p, field, text=label, emboss=False,
+             icon='TRIA_DOWN' if expanded else 'TRIA_RIGHT')
     return layout.box() if expanded else None
 
 
@@ -1160,8 +1177,10 @@ def draw_history_runs(details, runs, selected, action="history_run", *, host_sta
         groups = [(group, label, run[group]) for group, label in types if run.get(group)]
         summary = "  ·  ".join(f"{len(names)} {label.lower()}" for _, label, names in groups)
         text = f"{format_time(stamp)}  ·  {summary}" if summary else format_time(stamp)
-        op = details.operator("addon_set_sync.peer", text=text, emboss=False,
-                              icon='TRIA_DOWN' if expanded else 'TRIA_RIGHT')
+        row = details.row(align=True)
+        row.alignment = 'LEFT'
+        op = row.operator("addon_set_sync.peer", text=text, emboss=False,
+                          icon='TRIA_DOWN' if expanded else 'TRIA_RIGHT')
         op.action, op.token = action, key
         if not expanded:
             continue

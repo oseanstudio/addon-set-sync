@@ -387,6 +387,12 @@ def version(value):
     return tuple(int(n) for n in value.split(".")[:3]) if value else ()
 
 
+def has_native_files(members):
+    return any(name.lower().endswith((".so", ".dll", ".dylib", ".pyd", ".exe"))
+               or (name.endswith(".whl") and not name.endswith("-none-any.whl"))
+               for name, _, _ in members)
+
+
 def metadata(source, members):
     if source.kind == "extension":
         meta = tomllib.loads((source.path / "blender_manifest.toml").read_text("utf8"))
@@ -396,10 +402,7 @@ def metadata(source, members):
         meta = catalog._legacy_metadata(source.path if source.path.is_file() else source.path / "__init__.py")
         minimum = ".".join(map(str, meta.get("blender", ())))
         maximum, platforms = "", []
-    native = any(name.lower().endswith((".so", ".dll", ".dylib", ".pyd", ".exe"))
-                 or (name.endswith(".whl") and not name.endswith("-none-any.whl"))
-                 for name, _, _ in members)
-    return dict(min=minimum, max=maximum, platforms=platforms, native=native,
+    return dict(min=minimum, max=maximum, platforms=platforms, native=has_native_files(members),
                 platform=machine(), python=list(sys.version_info[:2]))
 
 

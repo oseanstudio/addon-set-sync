@@ -170,6 +170,7 @@ def draw_status(box):
 def picker(box, prefs, field):
     host = field == "ts_ip"
     row = box.row(align=True)
+    row.alignment = 'LEFT'
     row.label(text="Host computer" if host else "Connect to Client (optional)")
     ip = getattr(prefs, field)
     label = ip or ("Choose computer..." if host else "None")

@@ -52,17 +52,18 @@ def unpack(archive, folder, item):
     return package, peer.metadata(source, members)
 
 
-def swap(action, source, root, run, blender):
+def swap(action, source, root, run, blender, *, before_replace=None):
     root = catalog._filesystem_path(root)
     root.mkdir(parents=True, exist_ok=True)
     if not catalog._folder(root):
         raise ValueError("Linked install directory")
     item = action.get("item")
+    old_members = []
     if source:
         old = source.path
         if old.parent.resolve() != root.resolve() or not catalog._regular(old.lstat()) or old.is_symlink():
             raise ValueError("Custom or linked installation, kept")
-        digest = peer.finish(catalog.Catalog(root, "check")._fingerprint(source))[0]
+        digest, old_members = peer.finish(catalog.Catalog(root, "check")._fingerprint(source))
         if digest != action["current"]:
             raise ValueError("Local files changed, retrying")
     elif action["current"] or not item:
@@ -79,6 +80,8 @@ def swap(action, source, root, run, blender):
             if not source and (os.path.lexists(dest) or os.path.lexists(root / item["id"])
                                or os.path.lexists(root / (item["id"] + ".py"))):
                 raise ValueError("Destination already in use")
+        if before_replace is not None:
+            before_replace(meta["native"] or peer.has_native_files(old_members))
         backup = None
         if source:
             recovery = root / ".addon-set-sync-backups"
@@ -96,4 +99,18 @@ def swap(action, source, root, run, blender):
                 os.replace(backup, old)
             raise
         return backup
+
+
+def restore_backup(source, backup):
+    """Restore an earlier install without discarding the current files until it succeeds."""
+    current = source.path
+    failed_update = backup.parent / "failed-update"
+    failed_update.mkdir()
+    replacement = failed_update / current.name
+    os.replace(current, replacement)
+    try:
+        os.replace(backup, current)
+    except OSError:
+        os.replace(replacement, current)
+        raise
 
